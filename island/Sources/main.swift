@@ -1047,11 +1047,8 @@ struct CompactIslandHeader:View {
                     }.frame(width:lanes.wing,alignment:.leading)
                     Color.clear.frame(width:lanes.center).allowsHitTesting(false)
                     HStack(spacing:4) {
-                        if lanes.wing>=59 {
-                            Button(action:state.openMusicControls) {
-                                Image(systemName:"music.note").font(.system(size:11,weight:.semibold)).frame(width:16,height:19)
-                            }.buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
-                        }
+                        // User chose a clean collapsed header: battery only on the right.
+                        // Music remains fully accessible after opening the center button.
                         TinyBattery(power:state.battery)
                     }.frame(width:lanes.wing,alignment:.trailing)
                 }

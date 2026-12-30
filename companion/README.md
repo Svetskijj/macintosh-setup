@@ -1,4 +1,4 @@
-# Happy Mac Companion 1.3
+# Happy Mac Companion 1.3.1
 
 A separate small macOS desktop mascot and companion panel with original fallback pixel artwork, local clock, a five-minute timer and explicit navigation to other utilities. The animated visual responses are ordinary interface effects, not a reconstruction of another app's pet or music-beat detection.
 
