@@ -192,6 +192,24 @@ struct RetroCalendarWidget: Widget {
         .supportedFamilies([.systemSmall,.systemMedium])
     }
 }
+struct PhoneToolsWidget:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshToolsLauncher",provider:LauncherProvider()) { _ in
+            VStack(alignment:.leading,spacing:6) {
+                StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
+                Link(destination:toolsURL) {
+                    Label("Tools",systemImage:"wrench.and.screwdriver").font(.system(.caption,design:.monospaced))
+                }.accessibilityLabel("Open local toolbox")
+                Link(destination:launchURL) {
+                    Label("Timer",systemImage:"timer").font(.system(.caption2,design:.monospaced))
+                }.accessibilityLabel("Open local focus timer")
+            }.widgetURL(toolsURL).containerBackground(.black,for:.widget)
+        }
+        .configurationDisplayName("Macintosh Tools")
+        .description("Quick access to the local calculator, tools and focus timer. No personal data.")
+        .supportedFamilies([.systemSmall,.systemMedium])
+    }
+}
 @main struct PhoneWidgetBundle: WidgetBundle {
-    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget() }
+    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget(); PhoneToolsWidget() }
 }

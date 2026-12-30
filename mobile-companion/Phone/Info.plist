@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.10</string>
+	<string>0.11</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Apple предоставляет полный доступ к календарям (чтение и запись). Приложение читает только выбранный вами месяц по кнопке, не сохраняет копии и не меняет существующие события.</string>
 	<key>NSCameraUsageDescription</key>
@@ -39,6 +39,10 @@
 	<string>Apple предоставляет полный доступ к Напоминаниям (чтение и запись). Приложение показывает выбранные списки и создаёт, переименовывает или отмечает задачи только по вашему отдельному подтверждению; без удаления и копирования данных.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>GraphitePixelDisplay-Regular.ttf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

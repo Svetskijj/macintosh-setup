@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.10 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.11 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -86,6 +86,12 @@ Macintosh Timer включает инструменты без отдельно�
 
 Календарь и Напоминания: собственные панели EventKit. При открытии панель не запрашивает доступ и не читает данные; только явная кнопка и системное разрешение. Apple предоставляет полный доступ по соответствующему API: iPhone календарь читает выбранный месяц и может вызвать штатный редактор нового события только по кнопке; существующие события не изменяются. Напоминания показывают выбранные списки и создают, переименовывают или отмечают задачи только после отдельного подтверждения, без удаления и копирования. На Watch обе панели только чтение выбранных данных. Нет автоматического опроса или фонового сбора.
 
-Проверка 0.10: локальные и нейтральные iPhone/Watch simulator SDK сборки прошли, раздельные timer/route/camera-gate/Toolbox core tests и 256 детерминированных игровых состояний прошли. Системные разрешения камеры/микрофона/календаря/напоминаний при проверке не запрашивались; реальных снимков, видео, фотографий, записей календаря, задач или заметок не обрабатывалось.
+### 0.11 — Macintosh Keyboard
 
-Отдельные подписанные физические сборки iPhone и Watch 0.10 установлены поверх прежних версий и точно подтверждены независимым запросом установленных приложений. Идентификаторы и entitlements прежние; на iPhone добавлены только строки объяснения для камеры/микрофона/календаря/напоминаний, на Watch календаря/напоминаний. Реальные системные разрешения, данные, съёмка, игра и размещение виджетов не проверялись.
+Native iPhone keyboard extension embedded in the existing app; separate extension ID, no fourth app slot. RU/EN rows including ё, shift/caps, numbers, symbols, space, backspace, return and globe. Only immediate text-input commands; no document context, selection, clipboard, key history, network, analytics or shared storage. RequestsOpenAccess=false. User must enable it in Settings > General > Keyboard > Keyboards > Add New Keyboard > Macintosh Keyboard. Do not enable Full Access. Secure input remains native; some host apps disallow custom keyboards. Host-only preview does not emit text. Watch uses own app-level style, no system keyboard extension.
+
+Original Graphite Pixel Display font is bundled only within the application and keyboard extension, not a system font replacement. Additional Macintosh Tools widget provides explicit links to the existing local toolbox and timer; no personal data or new entitlement. The separate current Macintosh Calendar widget remains.
+
+Проверка 0.11: точные локальные и нейтральные iPhone/Watch simulator SDK сборки прошли, synthetic keyboard model tests PASS; keyboard extension metadata RequestsOpenAccess=false, только явные операции текущего поля ввода; original Graphite Pixel Display font and license matched. Real typing, permission or keyboard enabling not performed.
+
+Verified physical iPhone and Watch 0.11 in-place installations. iPhone signed keyboard embedded, RequestsOpenAccess=false, separate extension ID and only standard development entitlements verified; no actual keyboard enable or input. Watch app-level font and existing widget only. No runtime permission, input, data or widget placement tested.

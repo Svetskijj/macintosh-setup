@@ -13,7 +13,8 @@ struct CompanionSettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:12) {
-                    Text("MACINTOSH / НАСТРОЙКИ").font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
+                    Text("MACINTOSH").font(.custom("GraphitePixelDisplay-Regular",size:15,relativeTo:.headline))
+                    Text("НАСТРОЙКИ").font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
                     Toggle("Высокий контраст",isOn:$highContrast)
                     Toggle("Заряд и сеть",isOn:$statusStrip)
                     Toggle("Движение питомца",isOn:$petMotion)
