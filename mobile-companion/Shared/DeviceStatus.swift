@@ -137,6 +137,14 @@ struct DeviceStatusStrip: View {
                 model.sampleBattery()
             }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for:UIDevice.batteryStateDidChangeNotification)){_ in
+            if phase == .active{model.sampleBattery()}
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIDevice.batteryLevelDidChangeNotification)){_ in
+            if phase == .active{model.sampleBattery()}
+        }
+        #endif
         .onChange(of: phase) { _, value in if value != .active { model.stop() } }
         .onDisappear { model.stop() }
     }

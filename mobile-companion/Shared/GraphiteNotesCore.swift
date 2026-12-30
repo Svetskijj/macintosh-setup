@@ -116,3 +116,86 @@ struct GraphiteNotesBook: Codable, Equatable {
         return [GraphiteNote(id: stableID(Data(text.utf8)), title: "Импорт", text: text, created: legacyDate, modified: legacyDate)]
     }
 }
+
+// A single bounded, recoverable local draft; the saved book remains authoritative.
+// The original is immutable, including its timestamp, for stale-edit detection.
+struct GraphiteNoteDraft: Codable, Equatable, Identifiable {
+    static let maxBytes = 1_048_576
+    var schema = 1
+    let original: GraphiteNote?
+    var value: GraphiteNote
+    var rawTags: String
+    var id: UUID { value.id }
+    init(existing: GraphiteNote? = nil, now: Date = Date()) {
+        original = existing
+        value = existing ?? GraphiteNote(created: now, modified: now)
+        rawTags = existing?.tags.joined(separator: ", ") ?? ""
+    }
+    var isDirty: Bool {
+        if let original {
+            return value.title != original.title || value.text != original.text ||
+                value.pinned != original.pinned || value.archived != original.archived ||
+                rawTags != original.tags.joined(separator: ", ")
+        }
+        return !value.title.isEmpty || !value.text.isEmpty || !rawTags.isEmpty || value.pinned || value.archived
+    }
+    var materialized: GraphiteNote {
+        var result = value
+        // Preserve the exact original ordering unless the user edits tags.
+        if original?.tags.joined(separator: ", ") != rawTags {
+            var seen = Set<String>()
+            result.tags = rawTags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        return result
+    }
+    func validateIdentity() throws {
+        if let original {
+            guard original.id == value.id, original.created == value.created,
+                  original.modified == value.modified, original.tags == value.tags else {
+                throw GraphiteNotesBook.Problem.invalid
+            }
+        } else {
+            guard value.tags.isEmpty else { throw GraphiteNotesBook.Problem.invalid }
+        }
+        guard schema == 1, value.created.timeIntervalSinceReferenceDate.isFinite,
+              value.modified.timeIntervalSinceReferenceDate.isFinite else { throw GraphiteNotesBook.Problem.invalid }
+    }
+    func recoveryData() throws -> Data {
+        try validateIdentity()
+        guard isDirty else { return Data() }
+        // Reject too-large mutations as a whole; never truncate silently.
+        guard value.title.utf8.count <= Self.maxBytes, value.text.utf8.count <= Self.maxBytes,
+              rawTags.utf8.count <= Self.maxBytes else { throw GraphiteNotesBook.Problem.limit }
+        let bytes = try JSONEncoder().encode(self)
+        guard bytes.count <= Self.maxBytes else { throw GraphiteNotesBook.Problem.limit }
+        return bytes
+    }
+    static func recover(_ data: Data) throws -> Self? {
+        guard !data.isEmpty else { return nil }
+        guard data.count <= maxBytes else { throw GraphiteNotesBook.Problem.limit }
+        let root = try JSONSerialization.jsonObject(with: data) as? [String:Any]
+        guard root?["schema"] as? Int == 1 else { throw GraphiteNotesBook.Problem.invalid }
+        let d = try JSONDecoder().decode(Self.self, from: data)
+        try d.validateIdentity()
+        guard d.isDirty else { throw GraphiteNotesBook.Problem.invalid }
+        return d
+    }
+    // Same exact prior draft required; reject competing editors before changing recovery.
+    static func transition(from previous: Self, to next: Self, persisted: Data) throws -> Data {
+        guard previous.id == next.id, previous.original == next.original else { throw GraphiteNotesBook.Problem.conflict }
+        let old = try recover(persisted)
+        guard old == (previous.isDirty ? previous : nil) else { throw GraphiteNotesBook.Problem.conflict }
+        return try next.recoveryData()
+    }
+    static func canFinish(_ expected: Self, persisted: Data) throws {
+        guard try recover(persisted) == (expected.isDirty ? expected : nil) else { throw GraphiteNotesBook.Problem.conflict }
+    }
+    // If a process stopped after saving the book but before clearing recovery,
+    // a resumed draft recognizes the exact saved payload without duplicating it.
+    func alreadyApplied(in book: GraphiteNotesBook) -> Bool {
+        let n = materialized
+        return book.notes.contains { $0.id == n.id && $0.title == n.title && $0.text == n.text &&
+            $0.tags == n.tags && $0.pinned == n.pinned && $0.archived == n.archived && $0.created == n.created }
+    }
+}

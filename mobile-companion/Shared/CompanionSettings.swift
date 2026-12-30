@@ -163,6 +163,7 @@ struct CompanionSettingsView: View {
     @AppStorage("mobileContrast") private var highContrast=false
     @AppStorage("petShowStatusStrip") private var statusStrip=true
     @AppStorage("petMotionEnabled") private var petMotion=true
+    @AppStorage("pet-haptics-v1") private var petHaptics=false
     @AppStorage("graphite-clock-format-v1") private var clockFormat="system"
     @AppStorage("graphite-clock-seconds-v1") private var clockSeconds=true
     @AppStorage("pet-default-mode-v1") private var defaultMode="automatic"
@@ -279,6 +280,8 @@ struct CompanionSettingsView: View {
             hint("Только фон главного экрана и настроек Macintosh. Шрифты и системный интерфейс Apple не меняются.")
         case .pet:
             Toggle("Движение питомца",isOn:$petMotion)
+            Toggle("Вибрация при жестах",isOn:$petHaptics)
+            hint("Только локальные явные касания питомца; поддержка обратной связи зависит от устройства. По умолчанию выключено.")
             Toggle("Заряд и сеть",isOn:$statusStrip)
             hint("Строка состояния и реакции на заряд/сеть только на открытом главном экране. Если выключена, эта информация не опрашивается.")
             Picker("Режим по умолчанию",selection:$defaultMode){

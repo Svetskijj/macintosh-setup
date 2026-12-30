@@ -13,7 +13,7 @@ enum Page:String,CaseIterable,Identifiable,Codable {
     var id:String{rawValue}
     var icon:String{switch self{case .appearance:return "paintbrush";case .accessibility:return "accessibility";case .ecosystem:return "square.grid.2x2";case .environment:return "waveform.path.ecg";case .privacy:return "lock.shield";case .transfer:return "arrow.left.arrow.right"}}
     var keywords:String{switch self{case .appearance:return "цвет тема палитра фон контраст graphite";case .accessibility:return "текст шрифт анимация крупный движения accessibility";case .ecosystem:return "приложения island питомец companion часы clock виджеты widgets workspace рабочее пространство camera toolbox";case .environment:return "macos версия батарея заряд приложение статус";case .privacy:return "разрешения камера микрофон уведомления музыка доступ";case .transfer:return "импорт экспорт json сброс восстановление"}}
-    func matches(_ q:String)->Bool {q.isEmpty || (rawValue+" "+keywords).localizedCaseInsensitiveContains(q)}
+    func matches(_ q:String)->Bool {q.isEmpty || (rawValue+" "+keywords+" "+AppLanguage.en.text(rawValue)+" "+AppLanguage.en.text(keywords)).localizedCaseInsensitiveContains(q)}
 }
 struct OwnSettings:Codable,Equatable {
     let schemaVersion:Int
@@ -44,7 +44,7 @@ struct OwnSettings:Codable,Equatable {
 enum Route:String,CaseIterable,Identifiable {
     case native,toolbox,camera,widgets,maintenance,care,island,companion,workspace,calendar,reminders,keyboard,photos,bro,communications
     var id:String{rawValue}
-    var label:String {switch self{case .native:return "Системные настройки";case .toolbox:return "Toolbox";case .camera:return "Camera";case .widgets:return "Widgets";case .maintenance:return "Maintenance";case .care:return "System Care";case .island:return "Macintosh Island";case .companion:return "Happy Mac Companion";case .workspace:return "Workspace Panel";case .calendar:return "Calendar";case .reminders:return "Reminders";case .keyboard:return "Keyboard";case .photos:return "Photos";case .bro:return "Бро";case .communications:return "Communications"}}
+    var label:String {switch self{case .native:return "Системные настройки";case .toolbox:return "Toolbox";case .camera:return "Camera";case .widgets:return "Widgets";case .maintenance:return "Maintenance";case .care:return "System Care";case .island:return "Macintosh Island";case .companion:return "Happy Mac Companion";case .workspace:return "Workspace Panel";case .calendar:return "Calendar";case .reminders:return "Reminders";case .keyboard:return "Keyboard";case .photos:return "Photos";case .bro:return "Ассистент";case .communications:return "Communications"}}
     var icon:String {switch self{case .native:return "gearshape";case .toolbox:return "square.grid.2x2";case .camera:return "camera";case .widgets:return "rectangle.grid.1x2";case .maintenance:return "wrench";case .care:return "waveform.path.ecg";case .island:return "capsule";case .companion:return "desktopcomputer";case .workspace:return "folder";case .calendar:return "calendar";case .reminders:return "checklist";case .keyboard:return "keyboard";case .photos:return "photo";case .bro:return "bubble.left";case .communications:return "bubble.left.and.bubble.right"}}
     var bundle:String {switch self{case .native:return "com.apple.systempreferences";case .companion:return "local.happymac.companion.public";case .care:return "local.macintosh.systemcare.public";case .workspace:return "local.macintosh.workspace-panel";default:return "local.macintosh."+rawValue+".public"}}
     var guide:String {switch self{
@@ -87,38 +87,42 @@ struct SystemReading {
 final class SettingsModel:ObservableObject{
     let prefs:UserDefaults?
     @Published var settings:OwnSettings {didSet{settings.save(prefs)}}
+    @Published var language:AppLanguage {didSet{prefs?.set(language.rawValue,forKey:"ownLanguageV1")}}
     @Published var page:Page
     @Published var search=""
     @Published var reading:SystemReading
     @Published var presence:[Route:AppPresence]=[:]
     @Published var message="Настройки только этого приложения."
+    @Published var messageRoute:Route?
+    var localizedMessage:String{language.text(message)+(messageRoute.map{language.text($0.label)} ?? "")}
+    func post(_ value:String,route:Route?=nil){message=value;messageRoute=route}
     @Published var pending:OwnSettings?
     @Published var confirmImport=false
     @Published var confirmReset=false
     init(prefs:UserDefaults? = .standard,synthetic:Bool=false){
-        self.prefs=prefs;let s=OwnSettings.load(prefs);settings=s;page=s.startup
+        self.prefs=prefs;let s=OwnSettings.load(prefs);settings=s;page=s.startup;language=AppLanguage(rawValue:prefs?.string(forKey:"ownLanguageV1") ?? "") ?? .system
         reading=synthetic ? SystemReading(version:"27.3.1",battery:75,charging:true):SystemReading.sample()
         if synthetic{presence=[.native:AppPresence(available:true,version:nil),.island:AppPresence(available:true,version:"TEST")]}
         else{refresh()}
     }
     var query:String{search.trimmingCharacters(in:.whitespacesAndNewlines)}
     var pages:[Page]{Page.allCases.filter{$0.matches(query)}}
-    var routes:[Route]{Route.allCases.filter{query.isEmpty || ($0.label+" "+$0.guide).localizedCaseInsensitiveContains(query)}}
+    var routes:[Route]{Route.allCases.filter{query.isEmpty || ($0.label+" "+$0.guide+" "+AppLanguage.en.text($0.label)+" "+AppLanguage.en.text($0.guide)).localizedCaseInsensitiveContains(query)}}
     func refresh(){
         reading=SystemReading.sample()
         presence=Dictionary(uniqueKeysWithValues:Route.allCases.map{route in let url=route.appURL();return (route,AppPresence(available:url != nil,version:url.flatMap{Bundle(url:$0)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String}))})
-        message="Обновлены локальные показатели."
+        post("Обновлены локальные показатели.")
     }
-    func open(_ route:Route){message=route.open() ? "Открывается "+route.label:"Приложение не зарегистрировано."}
-    func apply(_ value:OwnSettings){settings=value;pending=nil;confirmImport=false;message="Настройки этого окна применены."}
-    func reset(){settings = .fresh;page = .appearance;confirmReset=false;message="Сброшены только параметры Settings."}
+    func open(_ route:Route){if route.open(){post("Открывается ",route:route)}else{post("Приложение не зарегистрировано.")}}
+    func apply(_ value:OwnSettings){settings=value;pending=nil;confirmImport=false;post("Настройки этого окна применены.")}
+    func reset(){settings = .fresh;language = .system;page = .appearance;confirmReset=false;post("Сброшены только параметры Settings.")}
     func export(){
-        let panel=NSSavePanel();panel.allowedContentTypes=[.json];panel.nameFieldStringValue="Macintosh-Settings.json"
+        let panel=NSSavePanel();panel.title=language.text("Экспорт JSON");panel.allowedContentTypes=[.json];panel.nameFieldStringValue="Macintosh-Settings.json"
         guard panel.runModal() == .OK,let url=panel.url else{return}
-        do{try settings.encode().write(to:url,options:.atomic);message="Экспортированы только параметры Settings."}catch{message="Не удалось сохранить файл."}
+        do{try settings.encode().write(to:url,options:.atomic);post("Экспортированы только параметры Settings.")}catch{post("Не удалось сохранить файл.")}
     }
     func importSettings(){
-        let panel=NSOpenPanel();panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[.json]
+        let panel=NSOpenPanel();panel.title=language.text("Импорт JSON");panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[.json]
         guard panel.runModal() == .OK,let url=panel.url else{return}
         let scoped=url.startAccessingSecurityScopedResource();defer{if scoped{url.stopAccessingSecurityScopedResource()}}
         do{
@@ -126,104 +130,112 @@ final class SettingsModel:ObservableObject{
             guard info.isRegularFile==true,info.isSymbolicLink != true,let size=info.fileSize,size>=0,size<=4096 else{throw CocoaError(.coderReadCorrupt)}
             let file=try FileHandle(forReadingFrom:url);defer{try? file.close()}
             pending=try OwnSettings.decode(file.read(upToCount:4097) ?? Data());confirmImport=true
-        }catch{pending=nil;message="Неверный формат JSON v1 или файл больше 4 КиБ."}
+        }catch{pending=nil;post("Неверный формат JSON v1 или файл больше 4 КиБ.")}
     }
 }
 struct SettingsView:View {
     @ObservedObject var model:SettingsModel
+    var previewImportOnly=false
     var gap:CGFloat{model.settings.compact ? 8:14}
-    var body:some View {
+    func t(_ value:String)->String{model.language.text(value)}
+    @ViewBuilder var body:some View {
+        if previewImportOnly {importPanel}else{
         VStack(spacing:0){
-            HStack{Image(systemName:"gearshape.fill").font(.title2);Text("MACINTOSH SETTINGS").font(.system(.headline,design:.monospaced));Spacer();TextField("Поиск настроек",text:$model.search).textFieldStyle(.roundedBorder).frame(maxWidth:240)}
+            HStack{Image(systemName:"gearshape.fill").font(.title2);Text("MACINTOSH SETTINGS").font(.system(.headline,design:.monospaced));Spacer();TextField(t("Поиск настроек"),text:$model.search).accessibilityLabel(t("Поиск настроек")).textFieldStyle(.roundedBorder).frame(maxWidth:240)}
                 .padding(16)
             Divider()
             HStack(alignment:.top,spacing:0){
                 VStack(alignment:.leading,spacing:5){
-                    ForEach(model.pages){page in Button{model.page=page;model.search=""}label:{HStack{Image(systemName:page.icon).frame(width:22);Text(page.rawValue);Spacer()}.padding(9).background(model.page==page && model.query.isEmpty ? Color.white.opacity(0.13):Color.clear)}.buttonStyle(.plain)}
+                    ForEach(model.pages){page in Button{model.page=page;model.search=""}label:{HStack{Image(systemName:page.icon).frame(width:22);Text(t(page.rawValue));Spacer()}.padding(9).background(model.page==page && model.query.isEmpty ? Color.white.opacity(0.13):Color.clear)}.buttonStyle(.plain).accessibilityLabel(t(page.rawValue))}
                     Spacer()
-                    Text("Только свои настройки").font(.caption2).foregroundStyle(.secondary)
-                }.frame(width:195).padding(10).background(model.settings.palette.panel)
+                    Text(t("Только свои настройки")).font(.caption2).foregroundStyle(.secondary)
+                }.frame(width:220).padding(10).background(model.settings.palette.panel)
                 Divider()
                 ScrollView{
                     VStack(alignment:.leading,spacing:gap){
                         if !model.query.isEmpty{
-                            Text("РЕЗУЛЬТАТЫ ПОИСКА").font(.system(.headline,design:.monospaced))
-                            ForEach(model.pages){page in Button(page.rawValue){model.page=page;model.search=""}}
+                            Text(t("РЕЗУЛЬТАТЫ ПОИСКА")).font(.system(.headline,design:.monospaced))
+                            ForEach(model.pages){page in Button(t(page.rawValue)){model.page=page;model.search=""}}
                             ForEach(model.routes){route in routeRow(route)}
-                            if model.pages.isEmpty && model.routes.isEmpty{Text("Совпадений нет")}
+                            if model.pages.isEmpty && model.routes.isEmpty{Text(t("Совпадений нет"))}
                         }else{content(model.page)}
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
                 }
             }
-            Divider();Text(model.message).font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(12)
+            Divider();Text(model.localizedMessage).font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(12)
         }.font(.system(size:model.settings.large ? 17:13,design:.monospaced)).foregroundStyle(model.settings.palette.foreground).background(model.settings.palette.background)
-        .animation(model.settings.reduce ? nil:.easeInOut(duration:0.2),value:model.settings.palette).preferredColorScheme(.dark).frame(minWidth:660,minHeight:500)
-        .confirmationDialog("Сбросить только оформление и параметры Macintosh Settings?",isPresented:$model.confirmReset){Button("Сбросить",role:.destructive){model.reset()};Button("Отмена",role:.cancel){}}
-        .sheet(isPresented:$model.confirmImport,onDismiss:{model.pending=nil}){
-            VStack(alignment:.leading,spacing:12){
-                Text("ПРЕДПРОСМОТР НАСТРОЕК").font(.system(.headline,design:.monospaced))
-                if let p=model.pending{
-                    Text("Палитра: "+p.palette.rawValue)
-                    Text("Крупный текст: "+(p.large ? "да":"нет")+" · Без анимации: "+(p.reduce ? "да":"нет"))
-                    Text("Компактные строки: "+(p.compact ? "да":"нет")+" · Статусы: "+(p.showBadges ? "да":"нет"))
-                    Text("Начальный раздел: "+p.startup.rawValue)
-                    Text("Будут заменены только параметры Macintosh Settings; другие приложения и данные не изменятся.").font(.caption)
-                    HStack{Button("Применить"){model.apply(p)};Button("Отмена"){model.confirmImport=false}}
-                }
-            }.padding(20).frame(width:440).background(model.settings.palette.background)
+        .animation(model.settings.reduce ? nil:.easeInOut(duration:0.2),value:model.settings.palette).preferredColorScheme(.dark).frame(minWidth:720,minHeight:520)
+        .onChange(of:model.language){value in NSApp.mainMenu?.items.first?.submenu?.items.first?.title=value.text("Завершить Macintosh Settings")}
+        .confirmationDialog(t("Сбросить только оформление и параметры Macintosh Settings?"),isPresented:$model.confirmReset){Button(t("Сбросить"),role:.destructive){model.reset()};Button(t("Отмена"),role:.cancel){}}
+        .sheet(isPresented:$model.confirmImport,onDismiss:{model.pending=nil}){importPanel}
         }
     }
+    var importPanel:some View {
+            VStack(alignment:.leading,spacing:12){
+                Text(t("ПРЕДПРОСМОТР НАСТРОЕК")).font(.system(.headline,design:.monospaced))
+                if let p=model.pending{
+                    Text(t("Палитра: ")+t(p.palette.rawValue))
+                    Text(t("Крупный текст: ")+(p.large ? t("да"):t("нет"))+t(" · Без анимации: ")+(p.reduce ? t("да"):t("нет")))
+                    Text(t("Компактные строки: ")+(p.compact ? t("да"):t("нет"))+t(" · Статусы: ")+(p.showBadges ? t("да"):t("нет")))
+                    Text(t("Начальный раздел: ")+t(p.startup.rawValue))
+                    Text(t("Будут заменены только параметры Macintosh Settings; другие приложения и данные не изменятся.")).font(.caption)
+                    HStack{Button(t("Применить")){model.apply(p)};Button(t("Отмена")){model.confirmImport=false}}
+                }
+            }.padding(20).frame(width:440).background(model.settings.palette.background)
+    }
     @ViewBuilder func content(_ page:Page)->some View {
-        Text(page.rawValue).font(.system(.title2,design:.monospaced)).bold()
+        Text(t(page.rawValue)).font(.system(.title2,design:.monospaced)).bold()
         switch page {
         case .appearance:
-            Picker("Палитра",selection:$model.settings.palette){ForEach(Palette.allCases){Text($0.rawValue).tag($0)}}.pickerStyle(.segmented)
-            Toggle("Компактные строки",isOn:$model.settings.compact)
-            Toggle("Показывать наличие и версии приложений",isOn:$model.settings.showBadges)
-            Picker("Раздел при запуске",selection:$model.settings.startup){ForEach(Page.allCases){Text($0.rawValue).tag($0)}}
-            Text("Оформление применяется здесь сразу, не переписывает настройки других приложений.").font(.caption)
+            Picker(t("Язык приложения"),selection:$model.language){ForEach(AppLanguage.allCases){choice in Text(choice.title(in:model.language)).tag(choice)}}
+            Picker(t("Палитра"),selection:$model.settings.palette){ForEach(Palette.allCases){Text(t($0.rawValue)).tag($0)}}.pickerStyle(.segmented)
+            Toggle(t("Компактные строки"),isOn:$model.settings.compact)
+            Toggle(t("Показывать наличие и версии приложений"),isOn:$model.settings.showBadges)
+            Picker(t("Раздел при запуске"),selection:$model.settings.startup){ForEach(Page.allCases){Text(t($0.rawValue)).tag($0)}}
+            Text(t("Оформление применяется здесь сразу, не переписывает настройки других приложений.")).font(.caption)
         case .accessibility:
-            Toggle("Крупный текст",isOn:$model.settings.large)
-            Toggle("Без анимации",isOn:$model.settings.reduce)
-            Button("Высокий контраст"){model.settings.palette = .contrast}
-            Text("Настройки только этого окна. Системные параметры доступны через штатное приложение.").font(.caption)
+            Toggle(t("Крупный текст"),isOn:$model.settings.large)
+            Toggle(t("Без анимации"),isOn:$model.settings.reduce)
+            Button(t("Высокий контраст")){model.settings.palette = .contrast}
+            Text(t("Настройки только этого окна. Системные параметры доступны через штатное приложение.")).font(.caption)
             routeRow(.native)
         case .ecosystem:
-            Text("Открывайте нужный модуль. Его собственные настройки изменяются в нём.").font(.caption)
+            Text(t("Открывайте нужный модуль. Его собственные настройки изменяются в нём.")).font(.caption)
             ForEach(Route.allCases.filter{$0 != .native}){routeRow($0)}
             routeRow(.native)
         case .environment:
-            HStack{metric("macOS",model.reading.version);metric("Аккумулятор",model.reading.battery.map{"\($0)%"} ?? "Недоступно");metric("Зарядка",model.reading.charging.map{$0 ? "Да":"Нет"} ?? "—")}
-            Button("Обновить показатели"){model.refresh()}
+            HStack{metric("macOS",model.reading.version);metric(t("Аккумулятор"),model.reading.battery.map{"\($0)%"} ?? t("Недоступно"));metric(t("Зарядка"),model.reading.charging.map{$0 ? t("Да"):t("Нет")} ?? "—")}
+            Button(t("Обновить показатели")){model.refresh()}
             ForEach(Route.allCases.filter{$0 != .native}){routeRow($0)}
         case .privacy:
-            Text("Settings не запрашивает доступ к камере, микрофону, геопозиции, уведомлениям или перепискам.").font(.system(size:12))
-            Text("Статус доступа других приложений не проверяется. Не считаем его предоставленным или запрещённым. Разрешения изменяет пользователь в macOS.").font(.caption)
+            Text(t("Settings не запрашивает доступ к камере, микрофону, геопозиции, уведомлениям или перепискам.")).font(.system(size:12))
+            Text(t("Статус доступа других приложений не проверяется. Не считаем его предоставленным или запрещённым. Разрешения изменяет пользователь в macOS.")).font(.caption)
             routeRow(.native)
-            Text("Camera: фото/видео и микрофон по выбору. Island: звук и Music только после согласия. Companion: Focus/Музыка по отдельному выбору. Calendar/Reminders: штатный доступ. Откройте нужный модуль, чтобы увидеть его собственную настройку.").font(.caption)
+            Text(t("Camera: фото/видео и микрофон по выбору. Island: звук и Music только после согласия. Companion: Focus/Музыка по отдельному выбору. Calendar/Reminders: штатный доступ. Откройте нужный модуль, чтобы увидеть его собственную настройку.")).font(.caption)
             ForEach([Route.camera,.island,.companion,.calendar,.reminders]){routeRow($0)}
         case .transfer:
-            Text("JSON v1 содержит только палитру, размер текста, анимацию, плотность строк, статусы и начальный раздел. Никаких заметок, фотографий или аккаунтов.").font(.caption)
-            HStack{Button("Экспорт JSON"){model.export()};Button("Импорт JSON"){model.importSettings()}}
-            Button("Сбросить мои настройки"){model.confirmReset=true}
+            Text(t("JSON v1 содержит только палитру, размер текста, анимацию, плотность строк, статусы и начальный раздел. Никаких заметок, фотографий или аккаунтов.")).font(.caption)
+            Text(t("Язык хранится отдельно от JSON v1.")).font(.caption2)
+            HStack{Button(t("Экспорт JSON")){model.export()};Button(t("Импорт JSON")){model.importSettings()}}
+            Button(t("Сбросить мои настройки")){model.confirmReset=true}
         }
     }
     func metric(_ key:String,_ value:String)->some View {VStack(alignment:.leading){Text(key).font(.caption);Text(value).font(.system(size:18,weight:.semibold,design:.monospaced))}.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(model.settings.palette.panel)}
     func routeRow(_ route:Route)->some View {
         VStack(alignment:.leading,spacing:4){
-            HStack{Image(systemName:route.icon).frame(width:22);Text(route.label).bold();Spacer()
-                if model.settings.showBadges{Text(model.presence[route]?.available==true ? (model.presence[route]?.version ?? "Есть"):"Не найдено").font(.caption2)}
-                Button("Открыть"){model.open(route)}.disabled(model.presence[route]?.available != true)
-            };Text(route.guide).font(.caption)
+            HStack{Image(systemName:route.icon).frame(width:22);Text(t(route.label)).bold();Spacer()
+                if model.settings.showBadges{Text(model.presence[route]?.available==true ? (model.presence[route]?.version ?? t("Есть")):t("Не найдено")).font(.caption2)}
+                Button{model.open(route)}label:{Text(t("Открыть")).frame(minHeight:AppLanguage.minimumControlHeight)}.accessibilityLabel(t("Открыть")+" "+t(route.label)).disabled(model.presence[route]?.available != true)
+            };Text(t(route.guide)).font(.caption)
         }.padding(model.settings.compact ? 6:10).background(model.settings.palette.panel)
     }
 }
 final class Delegate:NSObject,NSApplicationDelegate{
     var window:NSWindow?
     func applicationDidFinishLaunching(_ note:Notification){
-        let w=NSWindow(contentRect:NSRect(x:0,y:0,width:780,height:590),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        let w=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:620),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         w.title="Macintosh Settings";w.contentView=NSHostingView(rootView:SettingsView(model:SettingsModel()));w.center();w.orderFront(nil);window=w
-        let menu=NSMenu();let item=NSMenuItem();menu.addItem(item);let sub=NSMenu();sub.addItem(withTitle:"Завершить Macintosh Settings",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");item.submenu=sub;NSApp.mainMenu=menu
+        let menu=NSMenu();let item=NSMenuItem();menu.addItem(item);let sub=NSMenu();sub.addItem(withTitle:(AppLanguage(rawValue:UserDefaults.standard.string(forKey:"ownLanguageV1") ?? "") ?? .system).text("Завершить Macintosh Settings"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q");item.submenu=sub;NSApp.mainMenu=menu
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
 }
@@ -246,15 +258,32 @@ if CommandLine.arguments.contains("--self-test"){
     model.settings.large=true;model.settings.palette = .contrast;model.settings.startup = .privacy
     guard OwnSettings.load(suite)==model.settings else{exit(1)}
     model.reset();guard OwnSettings.load(suite)==OwnSettings.fresh else{exit(1)}
-    for page in Page.allCases {
+    guard AppLanguage.resolved(.system,preferred:"pl-PL") == .en,AppLanguage.resolved(.system,preferred:"ru-RU") == .ru,
+          AppLanguage.contrast(0.88,0.20)>4.5,AppLanguage.minimumControlHeight>=30,AppLanguage.english.count==84,
+          Page.environment.matches("battery"),Page.ecosystem.matches("pet") else{exit(1)}
+    for language in [AppLanguage.ru,.en] {
+      model.language=language;model.settings.large=true;model.settings.palette = .contrast
+      guard suite.string(forKey:"ownLanguageV1")==language.rawValue else{exit(1)}
+      for page in Page.allCases {
         model.page=page
         let host=NSHostingController(rootView:SettingsView(model:model));host.sizingOptions=[]
-        let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:780,height:590),styleMask:[.borderless],backing:.buffered,defer:false);panel.isReleasedWhenClosed=false;panel.contentViewController=host;panel.setContentSize(NSSize(width:780,height:590));host.view.layoutSubtreeIfNeeded()
+        let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:620),styleMask:[.borderless],backing:.buffered,defer:false);panel.isReleasedWhenClosed=false;panel.contentViewController=host;panel.setContentSize(NSSize(width:820,height:620));host.view.layoutSubtreeIfNeeded()
         guard let rep=host.view.bitmapImageRepForCachingDisplay(in:host.view.bounds),!panel.isVisible else{exit(1)}
-        host.view.cacheDisplay(in:host.view.bounds,to:rep);panel.close()
+        host.view.cacheDisplay(in:host.view.bounds,to:rep)
+        if CommandLine.arguments.contains("--preview-artifacts"),page == .appearance || page == .privacy{
+            guard let data=rep.representation(using:.png,properties:[:]) else{exit(1)}
+            try? data.write(to:URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Synthetic-Settings-"+language.rawValue+"-"+(page == .appearance ? "appearance":"privacy")+".png"),options:.atomic)
+        }
+        panel.close()
+      }
+      model.pending = .fresh
+      let importHost=NSHostingController(rootView:SettingsView(model:model,previewImportOnly:true));importHost.sizingOptions=[]
+      let importWindow=NSWindow(contentRect:NSRect(x:0,y:0,width:470,height:320),styleMask:[.borderless],backing:.buffered,defer:false);importWindow.isReleasedWhenClosed=false;importWindow.contentViewController=importHost;importWindow.setContentSize(NSSize(width:470,height:320));importHost.view.layoutSubtreeIfNeeded()
+      guard let importRep=importHost.view.bitmapImageRepForCachingDisplay(in:importHost.view.bounds),!importWindow.isVisible else{exit(1)}
+      importHost.view.cacheDisplay(in:importHost.view.bounds,to:importRep);importWindow.close();model.pending=nil
     }
     suite.removePersistentDomain(forName:suiteName)
-    print("PASS: schema 1 own prefs, exact keys/version rejection, persisted/reset own-only, section search, fixed routes, six hidden sections synthetic status, no external actions.")
+    print("PASS: RU/EN complete own UI with English fallback, bilingual search, contrast/control-size and 12 hidden section and two import preview renders, schema 1 own prefs, exact keys/version rejection, persisted/reset own-only, section search, fixed routes, six hidden sections synthetic status, no external actions.")
     exit(0)
 }
 let app=NSApplication.shared;let delegate=Delegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()

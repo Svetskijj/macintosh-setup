@@ -1,0 +1,103 @@
+import Foundation
+enum AppLanguage:String,CaseIterable,Identifiable,Codable {
+    case system,ru,en
+    var id:String{rawValue}
+    static func resolved(_ choice:AppLanguage,preferred:String)->AppLanguage {choice == .system ? (preferred.lowercased().split(whereSeparator:{$0=="-" || $0=="_"}).first=="ru" ? .ru:.en):choice}
+    var effective:AppLanguage {Self.resolved(self,preferred:Locale.preferredLanguages.first ?? "en")}
+    func text(_ russian:String)->String {effective == .ru ? russian:(Self.english[russian] ?? russian)}
+    func title(in language:AppLanguage)->String {
+        switch self{case .system:return language.text("Системный");case .ru:return language.text("Русский");case .en:return language.text("Английский")}
+    }
+    static let minimumControlHeight:Double=30
+    static func contrast(_ foreground:Double,_ background:Double)->Double {
+        func linear(_ x:Double)->Double{x<=0.04045 ? x/12.92:pow((x+0.055)/1.055,2.4)}
+        let a=linear(foreground),b=linear(background)
+        return (max(a,b)+0.05)/(min(a,b)+0.05)
+    }
+    static let english:[String:String]=[
+        "Системный":"System",
+        "Русский":"Russian",
+        "Английский":"English",
+        "Графит":"Graphite",
+        "Монохром":"Monochrome",
+        "Контраст":"High contrast",
+        "Оформление":"Appearance",
+        "Доступность":"Accessibility",
+        "Экосистема":"Ecosystem",
+        "Диагностика":"Diagnostics",
+        "Конфиденциальность":"Privacy",
+        "Перенос настроек":"Settings transfer",
+        "цвет тема палитра фон контраст graphite":"color theme palette background contrast graphite",
+        "текст шрифт анимация крупный движения accessibility":"text font animation large motion accessibility",
+        "приложения island питомец companion часы clock виджеты widgets workspace рабочее пространство camera toolbox":"apps island pet companion clock widgets workspace camera toolbox",
+        "macos версия батарея заряд приложение статус":"macos version battery charge app status",
+        "разрешения камера микрофон уведомления музыка доступ":"permissions camera microphone notifications music access",
+        "импорт экспорт json сброс восстановление":"import export json reset restore",
+        "Системные настройки":"System Settings",
+        "Штатные параметры macOS: в открывшемся окне.":"Open the native macOS settings.",
+        "Раскройте Island: звук, ритм, события, часы, экран.":"Open Island for sound, rhythm, events, clock and display.",
+        "Нажмите питомца: сон, игры, таймер, видимость и локальные реакции.":"Open the pet for rest, games, timer, visibility and local reactions.",
+        "Меню Widgets: видимость и необязательные ретро-часы.":"Widgets menu: visibility and optional retro clock.",
+        "Локальный запуск и организация рабочего пространства.":"Local launcher and workspace organization.",
+        "Фото, видео, микрофон — только по вашему выбору.":"Photo, video and microphone only by your choice.",
+        "Проверки и ручное обслуживание внутри приложения.":"Checks and manual maintenance inside the app.",
+        "Параметры и функции внутри своего приложения.":"Preferences and features inside the respective app.",
+        "Настройки только этого приложения.":"Settings for this app only.",
+        "Обновлены локальные показатели.":"Local readings refreshed.",
+        "Открывается ":"Opening ",
+        "Приложение не зарегистрировано.":"App is not registered.",
+        "Настройки этого окна применены.":"Settings for this window applied.",
+        "Сброшены только параметры Settings.":"Only Settings preferences were reset.",
+        "Экспортированы только параметры Settings.":"Only Settings preferences were exported.",
+        "Не удалось сохранить файл.":"Could not save file.",
+        "Неверный формат JSON v1 или файл больше 4 КиБ.":"Invalid JSON v1 or file larger than 4 KiB.",
+        "Поиск настроек":"Search settings",
+        "Только свои настройки":"Own settings only",
+        "РЕЗУЛЬТАТЫ ПОИСКА":"SEARCH RESULTS",
+        "Совпадений нет":"No matches",
+        "Сбросить только оформление и параметры Macintosh Settings?":"Reset only Macintosh Settings appearance and preferences?",
+        "Сбросить":"Reset",
+        "Отмена":"Cancel",
+        "ПРЕДПРОСМОТР НАСТРОЕК":"SETTINGS PREVIEW",
+        "Палитра: ":"Palette: ",
+        "Крупный текст: ":"Large text: ",
+        "да":"yes",
+        "нет":"no",
+        " · Без анимации: ":" · Reduce motion: ",
+        "Компактные строки: ":"Compact rows: ",
+        " · Статусы: ":" · App badges: ",
+        "Начальный раздел: ":"Start page: ",
+        "Будут заменены только параметры Macintosh Settings; другие приложения и данные не изменятся.":"Only Macintosh Settings preferences will be replaced; other apps and data are unaffected.",
+        "Применить":"Apply",
+        "Палитра":"Palette",
+        "Компактные строки":"Compact rows",
+        "Показывать наличие и версии приложений":"Show app availability and versions",
+        "Раздел при запуске":"Start page",
+        "Оформление применяется здесь сразу, не переписывает настройки других приложений.":"Appearance applies here immediately; other apps are unaffected.",
+        "Крупный текст":"Large text",
+        "Без анимации":"Reduce motion",
+        "Высокий контраст":"High contrast",
+        "Настройки только этого окна. Системные параметры доступны через штатное приложение.":"Settings for this window only. Open the native app for system preferences.",
+        "Открывайте нужный модуль. Его собственные настройки изменяются в нём.":"Open a module to change its own settings.",
+        "Аккумулятор":"Battery",
+        "Недоступно":"Unavailable",
+        "Зарядка":"Charging",
+        "Да":"Yes",
+        "Нет":"No",
+        "Обновить показатели":"Refresh readings",
+        "Settings не запрашивает доступ к камере, микрофону, геопозиции, уведомлениям или перепискам.":"Settings does not request camera, microphone, location, notifications or conversation access.",
+        "Статус доступа других приложений не проверяется. Не считаем его предоставленным или запрещённым. Разрешения изменяет пользователь в macOS.":"Other apps' permissions are not checked. Their status is unknown. You control permissions in macOS.",
+        "Camera: фото/видео и микрофон по выбору. Island: звук и Music только после согласия. Companion: Focus/Музыка по отдельному выбору. Calendar/Reminders: штатный доступ. Откройте нужный модуль, чтобы увидеть его собственную настройку.":"Camera: optional photo/video and microphone. Island: audio and Music after consent. Companion: optional Focus/Music. Calendar/Reminders: native authorization. Open each module to review its settings.",
+        "JSON v1 содержит только палитру, размер текста, анимацию, плотность строк, статусы и начальный раздел. Никаких заметок, фотографий или аккаунтов.":"JSON v1 includes only palette, text size, motion, row density, app badges and start page. No notes, photos or accounts.",
+        "Экспорт JSON":"Export JSON",
+        "Импорт JSON":"Import JSON",
+        "Сбросить мои настройки":"Reset my settings",
+        "Есть":"Available",
+        "Не найдено":"Not found",
+        "Открыть":"Open",
+        "Завершить Macintosh Settings":"Quit Macintosh Settings",
+        "Язык приложения":"App language",
+        "Язык хранится отдельно от JSON v1.":"Language is stored separately from the JSON v1 file.",
+        "Ассистент":"Assistant",
+    ]
+}

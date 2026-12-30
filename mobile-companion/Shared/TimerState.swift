@@ -107,3 +107,6 @@ enum TimerAlertPlan:Equatable,Sendable {
         return .cancel
     }
 }
+
+// Local app gesture semantics shared by pet and game reducers.
+enum PetLocalGesture:Equatable{case single,double,long,dragEnd}

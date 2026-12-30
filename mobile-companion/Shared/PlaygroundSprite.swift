@@ -5,6 +5,7 @@ import SwiftUI
 struct PlaygroundSprite:View {
     let mood:HMPMood
     var replay:Int=0
+    var gazeIndex:Int?=nil
     @StateObject private var artwork=MobilePetArtwork()
     @State private var frame=0
     @State private var visible=false
@@ -40,14 +41,16 @@ struct PlaygroundSprite:View {
         case .idle:return .idle
         }
     }
-    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && mood != .sleep}
+    private var animate:Bool {PetMotionPolicy.allowed(visible:visible,active:phase == .active,userEnabled:petMotion,reduceMotion:reduceMotion) && mood != .sleep && gazeIndex==nil}
     private struct Key:Hashable {let pose:String;let animate:Bool;let replay:Int}
     var body:some View {
         Group {
-            if let img=artwork.frame(key:key,index:frame) {
+            if let gazeIndex,let img=artwork.lookFrame(index:gazeIndex){
+                Image(decorative:img,scale:1).resizable().interpolation(.none).scaledToFit()
+            }else if let img=artwork.frame(key:key,index:frame) {
                 Image(decorative:img,scale:1).resizable().interpolation(.none).scaledToFit()
             } else {
-                GenericPixelPet(pose:fallback,blink:animate && frame==1)
+                GenericPixelPet(pose:fallback,blink:animate && frame==1,gazeIndex:gazeIndex)
                     .offset(y:animate && frame==1 && fallback == .happy ? -2:0)
             }
         }

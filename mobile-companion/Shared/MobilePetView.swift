@@ -15,13 +15,20 @@ import CryptoKit
         }
     }
     private struct Sequence: Decodable { let loop:Bool; let frames:[Frame] }
+    private struct LookFrame:Decodable {
+        let degrees:Double
+        let x:Int,y:Int,w:Int,h:Int,durationMs:Int
+        var frame:Frame{Frame(x:x,y:y,w:w,h:h,durationMs:durationMs)}
+    }
     private struct Manifest: Decodable {
         let schemaVersion:Int, atlas:String, atlasSHA256:String, frameWidth:Int, frameHeight:Int, coordinateOrigin:String
         let states:[String:Sequence]
+        let look:[LookFrame]?
     }
     private var atlas: CGImage?
     private var poses:[String:Sequence]=[:]
     private var cache:[Frame:CGImage]=[:]
+    private var gaze:[Frame]=[]
     init(bundle:Bundle = .main) {
         guard let root=bundle.resourceURL?.appendingPathComponent("PrivateMascotAssets",isDirectory:true) else{return}
         let imageURL=root.appendingPathComponent("atlas.png")
@@ -51,9 +58,16 @@ import CryptoKit
             }
         }) else{return}
         self.atlas=image; self.poses=chosen
+        if let look=manifest.look,look.count==16 {
+            let sorted=look.sorted{$0.degrees<$1.degrees}
+            if sorted.enumerated().allSatisfy({i,item in
+                item.degrees==Double(i)*22.5 && item.frame.w==manifest.frameWidth &&
+                item.frame.h==manifest.frameHeight && item.frame.valid(width:width,height:height)
+            }) {gaze=sorted.map(\.frame)}
+        }
     }
     func frameCount(_ pose:MobilePetPose)->Int {frameCount(key:pose.atlasKey)}
-    func loop(_ pose:MobilePetPose)->Bool {loop(key:pose.atlasKey,fallback:pose != .happy)}
+    func loop(_ pose:MobilePetPose)->Bool {loop(key:pose.atlasKey,fallback:pose != .happy && pose != .jump && pose != .wave)}
     func interval(_ pose:MobilePetPose,index:Int)->Double {interval(key:pose.atlasKey,index:index,fallback:pose == .rest || pose == .idle ? 1.4:0.7)}
     func frame(_ pose:MobilePetPose,index:Int)->CGImage? {frame(key:pose.atlasKey,index:index)}
     func frameCount(key:String)->Int {(poses[key] ?? poses["static"])?.frames.count ?? 0}
@@ -66,7 +80,13 @@ import CryptoKit
     }
     func frame(key:String,index:Int)->CGImage? {
         guard let atlas,let sequence=poses[key] ?? poses["static"],sequence.frames.indices.contains(index) else{return nil}
-        let f=sequence.frames[index]
+        return crop(sequence.frames[index],from:atlas)
+    }
+    func lookFrame(index:Int)->CGImage? {
+        guard let atlas,gaze.indices.contains(index) else{return nil}
+        return crop(gaze[index],from:atlas)
+    }
+    private func crop(_ f:Frame,from atlas:CGImage)->CGImage?{
         if let cached=cache[f] {return cached}
         guard let crop=atlas.cropping(to:CGRect(x:f.x,y:f.y,width:f.w,height:f.h)) else{return nil}
         if cache.count<24 {cache[f]=crop}
@@ -79,6 +99,7 @@ import CryptoKit
 struct GenericPixelPet: View {
     let pose:MobilePetPose
     let blink:Bool
+    var gazeIndex:Int?=nil
     private let outline = [
         "................","...##########...","..#..........#..","..#.########.#..",
         "..#.#......#.#..","..#.#......#.#..","..#.#......#.#..","..#.#......#.#..",
@@ -98,7 +119,8 @@ struct GenericPixelPet: View {
             if pose == .sleep || blink {
                 pixel(5,6);pixel(6,6);pixel(9,6);pixel(10,6)
             } else {
-                pixel(5,5);pixel(10,5);pixel(5,6);pixel(10,6)
+                let offset=PetGaze.pixelOffset(index:gazeIndex)
+                pixel(5+offset.x,5+offset.y);pixel(10+offset.x,5+offset.y);pixel(5+offset.x,6+offset.y);pixel(10+offset.x,6+offset.y)
             }
             if pose == .lowBattery || pose == .waiting {
                 pixel(6,8);pixel(7,7);pixel(8,7);pixel(9,8)
@@ -110,65 +132,133 @@ struct GenericPixelPet: View {
     }
 }
 
+/// Native exclusive gesture surface, scoped to the pet only. Reaction-time
+/// games deliberately use their existing immediate Button instead.
+struct PetGestureSurface<Content:View>:View {
+    let single:()->Void
+    let double:()->Void
+    let long:()->Void
+    let dragChanged:(CGSize)->Void
+    let dragEnded:(CGSize)->Void
+    let cancelDrag:()->Void
+    @GestureState private var trackingDrag=false
+    @ViewBuilder let content:()->Content
+    var body:some View {
+        #if os(watchOS)
+        content().contentShape(Rectangle())
+            .gesture(LongPressGesture(minimumDuration:0.6,maximumDistance:12).exclusively(before:TapGesture()).onEnded{result in
+                switch result{case .first(true):long();case .second:single();default:break}
+            })
+        #else
+        content().contentShape(Rectangle())
+            .gesture(LongPressGesture(minimumDuration:0.6,maximumDistance:12).exclusively(before:TapGesture(count:2).exclusively(before:TapGesture())).onEnded{result in
+                switch result{case .first(true):long();case .second(.first):double();case .second(.second):single();default:break}
+            })
+            .simultaneousGesture(DragGesture(minimumDistance:12,coordinateSpace:.local)
+                .updating($trackingDrag){_,state,_ in state=true}
+                .onChanged{dragChanged($0.translation)}.onEnded{dragEnded($0.translation)})
+            .onChange(of:trackingDrag){_,tracking in
+                if !tracking {Task{@MainActor in
+                    // Native end normally arrives first; a canceled scroll has
+                    // no end callback, so clear the remaining local gaze.
+                    await Task.yield()
+                    if !trackingDrag{cancelDrag()}
+                }}
+            }
+        #endif
+    }
+}
 struct MobilePetView: View {
     let pose:MobilePetPose
     let animationAllowed:Bool
     let tapShowsMode:Bool
+    let replay:Int
+    let canFollow:Bool
     let action:()->Void
+    let feedback:(PetLocalGesture)->Void
     @StateObject private var artwork=MobilePetArtwork()
     @State private var visible=false
     @State private var frame=0
+    @State private var gazeIndex:Int?
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("petMotionEnabled") private var petMotion=true
-    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && pose != .sleep && pose != .lowBattery && animationAllowed}
-    private struct AnimationKey:Hashable { let pose:String; let enabled:Bool }
-    var body: some View {
-        Button(action:action) {
-            VStack(spacing:4) {
-                Group {
-                    if let image=artwork.frame(pose,index:frame) {
-                        Image(decorative:image,scale:1).resizable().interpolation(.none).scaledToFit()
-                    } else {
-                        GenericPixelPet(pose:pose,blink:animate && frame==1)
-                            .offset(y:animate && (pose == .happy || pose == .exercise || pose == .focus) && frame==1 ? -2:0)
-                    }
-                }
+    private var animate:Bool {PetMotionPolicy.allowed(visible:visible && animationAllowed,active:phase == .active,userEnabled:petMotion,reduceMotion:reduceMotion) && pose != .sleep && pose != .lowBattery && gazeIndex==nil}
+    private struct AnimationKey:Hashable { let pose:String; let enabled:Bool;let replay:Int }
+    private var gazeAllowed:Bool{
+        canFollow && PetMotionPolicy.allowed(visible:animationAllowed,active:phase == .active,userEnabled:petMotion,reduceMotion:reduceMotion)
+    }
+    private func dragChanged(_ translation:CGSize) {
+        guard gazeAllowed else{return}
+        gazeIndex=PetGaze.index(x:Double(translation.width),y:Double(translation.height))
+    }
+    private func dragEnded(_ translation:CGSize) {
+        if gazeIndex != nil {gazeIndex=nil;feedback(.dragEnd)}
+    }
+    private func clearGaze(){gazeIndex=nil}
+    private func disappear(){visible=false;frame=0;clearGaze()}
+    @ViewBuilder private var petImage:some View {
+        if let gazeIndex,let image=artwork.lookFrame(index:gazeIndex) {
+            Image(decorative:image,scale:1).resizable().interpolation(.none).scaledToFit()
+        }else if let image=artwork.frame(pose,index:frame) {
+            Image(decorative:image,scale:1).resizable().interpolation(.none).scaledToFit()
+        }else {
+            GenericPixelPet(pose:pose,blink:animate && frame==1,gazeIndex:gazeIndex)
+                .offset(y:animate && (pose == .happy || pose == .exercise || pose == .focus || pose == .jump) && frame==1 ? -2:0)
+        }
+    }
+    private var artworkBody:some View {
+        VStack(spacing:4) {
+            petImage
                 #if os(watchOS)
                 .frame(width:89,height:96)
                 #else
                 .frame(width:180,height:195)
                 #endif
                 .accessibilityHidden(true)
-                #if !os(watchOS)
-                Text(tapShowsMode ? "Коснись для выбора режима":"Коснись для игр").font(.caption2).foregroundStyle(.secondary)
-                #endif
-            }
-            .frame(minWidth:44,minHeight:44)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Питомец · "+pose.label)
-        .accessibilityHint(tapShowsMode ? "Открыть выбор режима":"Открыть уход, игры и сценарии питомца")
-        .onAppear {visible=true}
-        .onDisappear {visible=false;frame=0}
-        .task(id:AnimationKey(pose:pose.rawValue,enabled:animate)) {
-            frame=0
-            guard animate else{return}
-            let supplied=artwork.frameCount(pose)
-            let count=supplied>0 ? supplied:2
-            guard count>1 else{return}
-            while !Task.isCancelled {
-                let ms=UInt64(artwork.interval(pose,index:frame)*1_000_000_000)
-                do {try await Task.sleep(nanoseconds:ms)}catch{break}
-                guard !Task.isCancelled else{break}
-                let next=frame+1
-                if next>=count && !artwork.loop(pose){ break }
-                frame=next%count
-            }
+            #if !os(watchOS)
+            Text(tapShowsMode ? "Касание — режим":"Касание — питомец").font(.caption2).foregroundStyle(.secondary)
+            if canFollow {Text("Дважды — прыжок · удержание — отдых").font(.caption2).multilineTextAlignment(.center).foregroundStyle(.secondary)}
+            #endif
+        }.frame(minWidth:44,minHeight:44)
+    }
+    private var interactive:some View {
+        PetGestureSurface(single:action,double:{feedback(.double)},long:{feedback(.long)},
+            dragChanged:dragChanged,dragEnded:dragEnded,cancelDrag:clearGaze){artworkBody}
+    }
+    private var accessiblePet:some View {
+        interactive
+            .accessibilityElement(children:.ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Питомец · "+pose.label)
+            .accessibilityHint(tapShowsMode ? "Открыть выбор режима":"Открыть уход, игры и сценарии питомца")
+            .accessibilityAction(.default){action()}
+            .accessibilityAction(named:Text("Прыжок")){feedback(.double)}
+            .accessibilityAction(named:Text("Отдых")){feedback(.long)}
+    }
+    var body: some View {
+        accessiblePet
+            .onAppear {visible=true}
+            .onDisappear(perform:disappear)
+            .onChange(of:gazeAllowed){_,enabled in if !enabled{clearGaze()}}
+            .task(id:AnimationKey(pose:pose.rawValue,enabled:animate,replay:replay)) { await animateFrames() }
+    }
+    @MainActor private func animateFrames()async{
+        frame=0
+        guard animate else{return}
+        let supplied=artwork.frameCount(pose)
+        let count=supplied>0 ? supplied:2
+        guard count>1 else{return}
+        while !Task.isCancelled {
+            let duration:Double=artwork.interval(pose,index:frame)
+            let nanoseconds=UInt64(duration*1_000_000_000.0)
+            do {try await Task.sleep(nanoseconds:nanoseconds)}catch{break}
+            guard !Task.isCancelled else{break}
+            let next=frame+1
+            if next>=count && !artwork.loop(pose){ break }
+            frame=next%count
         }
     }
 }
-
 
 /// Pet-first dashboard. The timer is a secondary entry with real state only;
 /// tapping the mascot opens its interactive playground, never toggles a timer.
@@ -216,6 +306,9 @@ struct MobilePetScreen: View {
     let openTimer:()->Void
     let openClock:()->Void
     @State private var mode:MobilePetMode = .automatic
+    @State private var reaction=MobilePetReactionMachine()
+    @State private var hapticToken=0
+    @AppStorage("pet-haptics-v1") private var petHaptics=false
     @State private var petMenu=false
     @AppStorage("petShowStatusStrip") private var statusStrip=true
     @AppStorage("pet-default-mode-v1") private var defaultModeRaw="automatic"
@@ -225,16 +318,24 @@ struct MobilePetScreen: View {
     private var defaultMode:MobilePetMode{MacintoshPreferenceSnapshot.mode(defaultModeRaw)}
     private var tapShowsMode:Bool{MacintoshPreferenceSnapshot.tap(tapRaw)=="mode"}
     @Environment(\.scenePhase) private var phase
-    private var pose:MobilePetPose {
-        .choose(active:phase == .active,level:status.batteryLevel,
-                charging:status.charge == .charging || status.charge == .full,
-                noNetwork:status.connection == .unavailable,session:model.state,mode:mode)
+    private var now:Int64 {Int64(ProcessInfo.processInfo.systemUptime*1000)}
+    private var signals:MobilePetSignals {
+        .init(active:phase == .active && foregroundVisible,
+              level:statusStrip ? status.batteryLevel:nil,
+              charging:statusStrip ? (status.charge == .unknown ? nil:status.charge == .charging || status.charge == .full):nil,
+              noNetwork:statusStrip && status.connection == .unavailable,session:model.state,mode:mode)
+    }
+    private var pose:MobilePetPose{reaction.signals==nil ? signals.baseline:reaction.pose}
+    private func receiveGesture(_ kind:PetLocalGesture){
+        // No real-world event inferred; feedback is optional, foreground only.
+        if reaction.gesture(kind,now:now),petHaptics{hapticToken &+= 1}
     }
     var body:some View {
         VStack(spacing:8) {
             PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:{petMenu=true}) {
                 MobilePetView(pose:pose,animationAllowed:foregroundVisible,tapShowsMode:tapShowsMode,
-                    action:{if tapShowsMode{petMenu=true}else{openGames()}})
+                    replay:reaction.replay,canFollow:!signals.critical,
+                    action:{if tapShowsMode{petMenu=true}else{openGames()}},feedback:receiveGesture)
             }
             if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
             if homeClock {
@@ -257,6 +358,15 @@ struct MobilePetScreen: View {
                 },skip:{welcomeDismissed=true})
             }
         }
+        .onChange(of:signals,initial:true){_,value in reaction.update(value,now:now)}
+        .task(id:reaction.replay){
+            guard let deadline=reaction.deadline else{return}
+            let token=reaction.replay
+            do{try await Task.sleep(nanoseconds:UInt64(max(0,deadline-now))*1_000_000)}catch{return}
+            guard !Task.isCancelled else{return}
+            reaction.expire(expectedReplay:token,now:max(now,deadline))
+        }
+        .sensoryFeedback(.selection,trigger:hapticToken){_,_ in petHaptics && signals.active}
         .confirmationDialog("Режим питомца",isPresented:$petMenu,titleVisibility:.visible) {
             ForEach(MobilePetMode.allCases) { choice in
                 Button(choice.label){mode=choice}

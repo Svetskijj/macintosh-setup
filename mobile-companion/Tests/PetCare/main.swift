@@ -57,6 +57,6 @@ import Foundation
    check(runner.executeNext()==nil,"no repeats");runner.cancel();check(runner.next==nil,"cancel")
    check(!HMPScenarioTimerPolicy.canSelect(.running) && !HMPScenarioTimerPolicy.canSelect(.paused),"active timer preserved")
    check(HMPScenarioTimerPolicy.canSelect(.ready) && HMPScenarioTimerPolicy.canSelect(.finished),"safe selection")
-   print("Pet care + scenario synthetic tests PASS; 8 actions, 7 presets, bounded scenarios, explicit terminal and timer guards")
+   print("Pet care + scenario synthetic tests PASS; 10 actions, 7 presets, bounded scenarios, explicit terminal and timer guards")
  }
 }

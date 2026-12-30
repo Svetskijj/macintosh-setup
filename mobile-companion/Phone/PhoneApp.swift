@@ -111,7 +111,7 @@ import AppIntents
                 HappyMacPlayground(openModule:{openModule($0)},chooseTimer:{kind in
                     guard HMPScenarioTimerPolicy.canSelect(model.state.phase) else{return false}
                     model.select(kind);return true
-                }) { mood,replay in PlaygroundSprite(mood:mood,replay:replay) }
+                }) { mood,replay,gaze in PlaygroundSprite(mood:mood,replay:replay,gazeIndex:gaze) }
                     .toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){activeModule=nil}}}
             }
         case .camera:StillCameraView()

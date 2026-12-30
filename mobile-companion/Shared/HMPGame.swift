@@ -124,13 +124,13 @@ struct HMPGame {
 
 // MARK: - Virtual care activities and optional local scenario destinations
 enum HMPCareAction:String,CaseIterable,Identifiable {
-    case feed, stretch, play, work, rest, sleep, greet, wake
+    case feed, stretch, play, work, rest, sleep, greet, wake, runLeft, runRight
     var id:String{rawValue}
     var title:String {
-        switch self{case .feed:"Покормить";case .stretch:"Разминка";case .play:"Играть";case .work:"Работать";case .rest:"Отдых";case .sleep:"Спать";case .greet:"Привет";case .wake:"Будить"}
+        switch self{case .feed:"Покормить";case .stretch:"Разминка";case .play:"Играть";case .work:"Работать";case .rest:"Отдых";case .sleep:"Спать";case .greet:"Привет";case .wake:"Будить";case .runLeft:"Бежать влево";case .runRight:"Бежать вправо"}
     }
     var symbol:String {
-        switch self{case .feed:"diamond.fill";case .stretch:"figure.flexibility";case .play:"gamecontroller";case .work:"laptopcomputer";case .rest:"cup.and.saucer";case .sleep:"moon.zzz";case .greet:"hand.wave";case .wake:"sun.max"}
+        switch self{case .feed:"diamond.fill";case .stretch:"figure.flexibility";case .play:"gamecontroller";case .work:"laptopcomputer";case .rest:"cup.and.saucer";case .sleep:"moon.zzz";case .greet:"hand.wave";case .wake:"sun.max";case .runLeft:"arrow.left";case .runRight:"arrow.right"}
     }
 }
 enum HMPCarePreset:String,CaseIterable,Identifiable {
@@ -167,6 +167,7 @@ struct HMPCarePlan:Equatable {
         case .rest:return .init(title:"Отдых питомца",steps:[],finalMood:.rest,finalText:"Отдыхает")
         case .sleep:return .init(title:"Сон питомца",steps:[step(.rest,1300)],finalMood:.sleep,finalText:"Спит. Коснись, чтобы разбудить.")
         case .greet,.wake:return .init(title:action == .wake ? "Просыпается":"Привет!",steps:[step(.wave,700)],finalMood:.idle,finalText:"Бодрствует")
+        case .runLeft,.runRight:return .init(title:action.title,steps:[step(action == .runLeft ? .runLeft:.runRight,850)],finalMood:.idle,finalText:"Бодрствует")
         }
     }
     static func preset(_ preset:HMPCarePreset)->Self {
@@ -344,4 +345,22 @@ struct HMPScenarioRunner{
 // Existing active/paused timer must never be replaced by a scenario.
 enum HMPScenarioTimerPolicy {
     static func canSelect(_ phase:Session.Phase)->Bool{phase == .ready || phase == .finished}
+}
+
+
+// Gesture-only virtual care. Critical game timing bypasses this mapping.
+enum PetCareGesturePolicy {
+    static func action(_ gesture:PetLocalGesture,asleep:Bool,direction:Int?=nil)->HMPCareAction{
+        if asleep{return .wake}
+        switch gesture{
+        case .single:return .greet
+        case .double:return .play
+        case .long:return .sleep
+        case .dragEnd:
+            guard let direction else{return .greet}
+            if (2...6).contains(direction){return .runRight}
+            if (10...14).contains(direction){return .runLeft}
+            return .greet
+        }
+    }
 }

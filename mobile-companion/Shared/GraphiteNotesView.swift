@@ -17,9 +17,12 @@ struct GraphiteNotesDocument: FileDocument {
 struct GraphiteNotesView: View {
     @AppStorage private var saved: Data
     @AppStorage private var legacy: String
+    @AppStorage private var recovery: Data
     @State private var query = ""
     @State private var archive = false
-    @State private var editor: GraphiteNote?
+    @State private var editor: GraphiteNoteDraft?
+    @State private var discardRecovery = false
+    @State private var recoveryToDiscard: Data?
     @State private var status = ""
     #if !os(watchOS)
     @State private var importing = false
@@ -32,6 +35,7 @@ struct GraphiteNotesView: View {
     init(storageKey: String, legacyKey: String) {
         _saved = AppStorage(wrappedValue: Data(), storageKey)
         _legacy = AppStorage(wrappedValue: "", legacyKey)
+        _recovery = AppStorage(wrappedValue: Data(), storageKey + ".draft.v1")
     }
     private var book: GraphiteNotesBook? { try? GraphiteNotesBook.decode(saved) }
     var body: some View {
@@ -39,17 +43,19 @@ struct GraphiteNotesView: View {
             HStack {
                 Label("Заметки", systemImage: "note.text").font(.system(.headline, design: .monospaced))
                 Spacer()
-                Button { editor = GraphiteNote() } label: { Image(systemName: "square.and.pencil") }
+                Button { editor = GraphiteNoteDraft() } label: { Image(systemName: "square.and.pencil").frame(minWidth: 44, minHeight: 44) }
                     .accessibilityLabel("Новая заметка")
-                    .disabled(book == nil || book?.migratedLegacy != true)
+                    .disabled(book == nil || book?.migratedLegacy != true || !recovery.isEmpty)
             }
+            if !recovery.isEmpty { recoveryPanel }
             TextField("Поиск по тексту и тегам", text: $query)
+                .accessibilityLabel("Поиск заметок по тексту и тегам")
             Toggle("Архив", isOn: $archive).font(.caption)
             if let book {
                 let rows = book.filtered(archived: archive, query: query)
                 if rows.isEmpty { Text("Нет заметок").font(.caption).foregroundStyle(.secondary) }
                 ForEach(rows) { note in
-                    Button { editor = note } label: {
+                    Button { editor = GraphiteNoteDraft(existing: note) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 if note.pinned { Image(systemName: "pin.fill").accessibilityLabel("Закреплено") }
@@ -60,16 +66,19 @@ struct GraphiteNotesView: View {
                             if !note.tags.isEmpty { Text(note.tags.map { "#" + $0 }.joined(separator: " ")).font(.caption2).lineLimit(2) }
                             Text(note.modified == Date(timeIntervalSinceReferenceDate: 0) ? "Дата неизвестна" : note.modified.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(6)
                         .overlay(Rectangle().stroke(.primary.opacity(0.23), lineWidth: 1))
                     }.buttonStyle(.plain)
+                        .accessibilityLabel(note.displayTitle)
+                        .accessibilityHint("Редактировать заметку")
+                        .disabled(!recovery.isEmpty)
                 }
             } else {
                 Text("Хранилище не прочитано. Данные не перезаписаны.").font(.caption)
             }
             #if !os(watchOS)
             HStack {
-                Button("Импорт") { importing = true }.disabled(book?.migratedLegacy != true)
+                Button("Импорт") { importing = true }.disabled(book?.migratedLegacy != true || !recovery.isEmpty)
                 Button("Экспорт JSON") { prepareExport() }.disabled(book == nil)
             }.font(.caption)
             #endif
@@ -78,6 +87,14 @@ struct GraphiteNotesView: View {
         }
         .onAppear { migrate() }
         .sheet(item: $editor) { item in editorSheet(item) }
+        .confirmationDialog("Удалить несохранённый черновик?", isPresented: $discardRecovery, titleVisibility: .visible) {
+            Button("Отбросить черновик", role: .destructive) {
+                if recoveryToDiscard == recovery { recovery = Data(); status = "Черновик отброшен. Заметки не изменены." }
+                else { status = "Черновик изменился. Откройте его заново." }
+                recoveryToDiscard = nil
+            }
+            Button("Продолжить хранить", role: .cancel) { recoveryToDiscard = nil }
+        } message: { Text("Сохранённые заметки не изменятся.") }
         #if !os(watchOS)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText], allowsMultipleSelection: false) { result in
             do {
@@ -142,10 +159,42 @@ struct GraphiteNotesView: View {
             return true
         } catch { status = "Не сохранено: лимит или конфликт. Исходные данные не изменены."; return false }
     }
-    private func editorSheet(_ item: GraphiteNote) -> some View {
-        let original = book?.notes.first(where: { $0.id == item.id })
-        return GraphiteNoteEditor(note: item) { draft in
-            transact { try $0.save(draft, original: original, now: Date()) }
+    private var recoveryPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Есть несохранённый черновик", systemImage: "doc.badge.clock").font(.headline)
+            if let draft = try? GraphiteNoteDraft.recover(recovery) {
+                Button { editor = draft } label: {
+                    Text("Продолжить редактирование").frame(minHeight: 44)
+                }
+                    .disabled(book?.migratedLegacy != true)
+            } else {
+                Text("Черновик не прочитан. Он не будет перезаписан автоматически.").font(.caption)
+            }
+            Button { recoveryToDiscard = recovery; discardRecovery = true } label: {
+                Text("Отбросить…").frame(minHeight: 44)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(8).overlay(Rectangle().stroke(.primary.opacity(0.35), lineWidth: 1))
+    }
+    private func editorSheet(_ item: GraphiteNoteDraft) -> some View {
+        GraphiteNoteEditor(draft: item) { previous, next in
+            recovery = try GraphiteNoteDraft.transition(from: previous, to: next, persisted: recovery)
+        } save: { draft in
+            do {
+                try GraphiteNoteDraft.canFinish(draft, persisted: recovery)
+                if !draft.isDirty { return true }
+                guard let current = book, current.migratedLegacy else { throw GraphiteNotesBook.Problem.invalid }
+                if !draft.alreadyApplied(in: current) {
+                    guard transact({ try $0.save(draft.materialized, original: draft.original, now: Date()) }) else { return false }
+                } else { status = "Эта версия уже сохранена." }
+                recovery = Data()
+                return true
+            } catch { status = "Конфликт черновика. Заметки не изменены."; return false }
+        } discard: { draft in
+            do {
+                try GraphiteNoteDraft.canFinish(draft, persisted: recovery)
+                recovery = Data()
+                return true
+            } catch { return false }
         }
     }
     #if !os(watchOS)
@@ -155,44 +204,81 @@ struct GraphiteNotesView: View {
     }
     #endif
 }
-private struct GraphiteNoteEditor: View {
+struct GraphiteNoteEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @State var note: GraphiteNote
-    @State private var tags = ""
+    @State var draft: GraphiteNoteDraft
     @State private var warning = ""
-    let save: (GraphiteNote) -> Bool
+    @State private var confirmClose = false
+    let preserve: (GraphiteNoteDraft, GraphiteNoteDraft) throws -> Void
+    let save: (GraphiteNoteDraft) -> Bool
+    let discard: (GraphiteNoteDraft) -> Bool
     #if !os(watchOS)
     @State private var exportingText = false
     @State private var textDocument = GraphiteNotesDocument()
     #endif
+    private func binding<T>(_ path: WritableKeyPath<GraphiteNoteDraft,T>) -> Binding<T> {
+        Binding(get: { draft[keyPath:path] }, set: { value in
+            var next = draft
+            next[keyPath:path] = value
+            do { try preserve(draft, next); draft = next; warning = "" }
+            catch { warning = "Изменение не принято: черновик слишком большой или уже изменён. Прежний текст сохранён." }
+        })
+    }
+    private func finish() {
+        if save(draft) { dismiss() }
+        else { warning = "Не сохранено. Черновик остался: проверьте размер или конфликт." }
+    }
+    private func close() {
+        if draft.isDirty { confirmClose = true }
+        else { dismiss() }
+    }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 9) {
-                TextField("Заголовок", text: $note.title).font(.headline)
+            VStack(alignment: .leading, spacing: 10) {
+                if draft.isDirty {
+                    Label("Черновик · не сохранён", systemImage: "doc.badge.clock").font(.caption)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                TextField("Заголовок", text: binding(\.value.title)).font(.headline)
+                    .accessibilityLabel("Заголовок заметки")
                 #if os(watchOS)
-                TextField("Текст", text: $note.text)
+                TextField("Текст", text: binding(\.value.text))
+                    .accessibilityLabel("Текст заметки")
                 #else
-                TextEditor(text: $note.text).frame(minHeight: 160)
+                TextEditor(text: binding(\.value.text)).frame(height: 180)
                     .accessibilityLabel("Текст заметки")
                 #endif
-                TextField("Теги через запятую", text: $tags)
-                Toggle("Закрепить", isOn: $note.pinned)
-                Toggle("В архив", isOn: $note.archived)
-                if !warning.isEmpty { Text(warning).font(.caption) }
-                Button("Сохранить") {
-                    note.tags = Array(Set(tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-                    if save(note) { dismiss() } else { warning = "Не сохранено. Проверьте размер или откройте заметку заново." }
-                }.buttonStyle(.borderedProminent).tint(.gray)
+                TextField("Теги через запятую", text: binding(\.rawTags))
+                    .accessibilityLabel("Теги через запятую")
+                Toggle("Закрепить", isOn: binding(\.value.pinned))
+                Toggle("В архив", isOn: binding(\.value.archived))
+                if !warning.isEmpty { Text(warning).font(.caption).accessibilityLabel(warning) }
+                Button { finish() } label: {
+                    Text("Сохранить").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.borderedProminent)
+                    .tint(Color(red: 0.22, green: 0.23, blue: 0.24))
+                    .disabled(!draft.isDirty)
                 #if !os(watchOS)
-                Button("Экспорт черновика TXT") {
-                    note.tags = Array(Set(tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-                    textDocument = GraphiteNotesDocument(bytes: Data(note.text.utf8))
+                Button {
+                    textDocument = GraphiteNotesDocument(bytes: Data(draft.value.text.utf8))
                     exportingText = true
-                }
+                } label: { Text("Экспорт черновика TXT").frame(minHeight: 44) }
                 #endif
-                Button("Отмена") { dismiss() }
+                Button { close() } label: { Text("Закрыть").frame(maxWidth: .infinity, minHeight: 44) }
             }.padding()
-        }.onAppear { tags = note.tags.joined(separator: ", ") }
+        }
+        .background(Color(red: 0.11, green: 0.12, blue: 0.13).ignoresSafeArea())
+        .foregroundStyle(Color(red: 0.90, green: 0.91, blue: 0.88))
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(draft.isDirty)
+        .confirmationDialog("Несохранённые изменения", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Сохранить и закрыть") { finish() }
+            Button("Отбросить изменения", role: .destructive) {
+                if discard(draft) { dismiss() }
+                else { warning = "Черновик изменился. Он не удалён." }
+            }
+            Button("Продолжить редактирование", role: .cancel) {}
+        } message: { Text("Черновик пока находится на этом устройстве. Сохранённая заметка не изменена.") }
         #if !os(watchOS)
         .fileExporter(isPresented: $exportingText, document: textDocument, contentType: .plainText, defaultFilename: "Graphite-Note.txt") { result in
             switch result { case .success: warning = "TXT экспортирован. Черновик ещё не сохранён."; case .failure: warning = "Экспорт не завершён." }

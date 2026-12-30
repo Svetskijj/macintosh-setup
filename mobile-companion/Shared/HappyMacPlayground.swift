@@ -4,7 +4,7 @@ import Foundation
 // Artwork is injected by the host. This file contains no mascot images and
 // reads no Photos, health, camera, notification or system input.
 struct HappyMacPlayground<Pet:View>: View {
-    private let pet: (HMPMood,Int)->Pet
+    private let pet: (HMPMood,Int,Int?)->Pet
     private let openModule:(MobileRoute)->Void
     private let chooseTimer:(Session.Kind)->Bool
     @AppStorage("happyMac-custom-scenarios-v1") private var scenarioData=Data()
@@ -32,15 +32,30 @@ struct HappyMacPlayground<Pet:View>: View {
     @State private var dragX:CGFloat=0
     @State private var dragY:CGFloat=0
     @State private var dragMood:HMPMood?
+    @State private var gazeIndex:Int?
+    @State private var showGestures=false
+    @State private var gestureGate=PetGestureGate()
+    @State private var hapticToken=0
+    @State private var gameTouchReplay=0
+    @AppStorage("pet-haptics-v1") private var petHaptics=false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var careColumns:[GridItem]{Array(repeating:GridItem(.flexible(),spacing:5),count:dynamicTypeSize.isAccessibilitySize ? 1:2)}
+    private var actionHeight:CGFloat{
+        #if os(watchOS)
+        38
+        #else
+        44
+        #endif
+    }
 
-    init(openModule:@escaping (MobileRoute)->Void = {_ in},chooseTimer:@escaping (Session.Kind)->Bool = {_ in false},@ViewBuilder pet:@escaping (HMPMood,Int)->Pet) {
+    init(openModule:@escaping (MobileRoute)->Void = {_ in},chooseTimer:@escaping (Session.Kind)->Bool = {_ in false},@ViewBuilder pet:@escaping (HMPMood,Int,Int?)->Pet) {
         self.openModule=openModule;self.chooseTimer=chooseTimer;self.pet=pet
     }
 
     private var now:Int64 { Int64(ProcessInfo.processInfo.systemUptime*1000) }
     private var puppetMood:HMPMood { dragMood ?? (game.mode == .care ? care.mood:game.mood) }
-    private var replay:Int{game.mode == .care ? care.replay:game.attempts+game.entered+game.memoryLevel}
-    private var animateEffects:Bool{!reduceMotion && petMotion && scenePhase == .active}
+    private var replay:Int{game.mode == .care ? care.replay:game.attempts+game.entered+game.memoryLevel+gameTouchReplay}
+    private var animateEffects:Bool{PetMotionPolicy.allowed(visible:true,active:scenePhase == .active,userEnabled:petMotion,reduceMotion:reduceMotion)}
     private var petSize:CGFloat {
         #if os(watchOS)
         77
@@ -73,6 +88,7 @@ struct HappyMacPlayground<Pet:View>: View {
                 }
             }.padding(.horizontal,6).padding(.bottom,8)
         }
+        .sensoryFeedback(.selection,trigger:hapticToken){_,_ in petHaptics && scenePhase == .active}
         .sheet(item:$editingScenario){item in
             HMPScenarioEditor(scenario:item){edited in
                 saveScenario(edited)
@@ -85,17 +101,19 @@ struct HappyMacPlayground<Pet:View>: View {
         .onDisappear { pause() }
         .onChange(of:editingScenario?.id){_,id in if id != nil{pause()}}
         .onChange(of:scenePhase){_,phase in if phase != .active { pause() }}
+        .onChange(of:reduceMotion){_,enabled in if enabled{gazeIndex=nil;dragX=0;dragY=0}}
+        .onChange(of:petMotion){_,enabled in if !enabled{gazeIndex=nil;dragX=0;dragY=0}}
         .onChange(of:game.result){_,result in if let result {remember(result)}}
     }
 
     private var modePicker:some View {
-        LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5) {
+        LazyVGrid(columns:careColumns,spacing:5) {
             ForEach(HMPMode.allCases) { mode in
                 Button {
-                    cancelTasks();care.cancel();runner.cancel();dragMood=nil;game.select(mode)
+                    cancelTasks();care.cancel();runner.cancel();dragMood=nil;gazeIndex=nil;gestureGate.reset();game.select(mode)
                 } label: {
                     Text(mode.title).font(.caption2.weight(.semibold))
-                        .frame(maxWidth:.infinity,minHeight:30)
+                        .frame(maxWidth:.infinity,minHeight:actionHeight)
                 }
                 .buttonStyle(.bordered)
                 .tint(game.mode==mode ? Color.gray : Color.secondary)
@@ -104,41 +122,57 @@ struct HappyMacPlayground<Pet:View>: View {
         }
     }
 
-    private var petStage:some View {
-        Button(action:touchPet) {
-            pet(puppetMood,replay)
-                .frame(width:petSize,height:petSize)
-                .overlay(alignment:.topLeading){
-                    if game.mode == .care && care.mood == .eating && animateEffects {
-                        Text("◆").font(.system(.caption2,design:.monospaced).weight(.bold))
-                            .offset(x:petSize*(0.1+dropProgress*0.4),y:petSize*(0.03+dropProgress*0.35))
-                            .opacity(1-dropProgress*0.7)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .offset(x:reduceMotion ? 0 : dragX,y:reduceMotion ? 0 : dragY)
-                .frame(maxWidth:.infinity,minHeight:petSize+10)
-                .contentShape(Rectangle())
+    @ViewBuilder private var petStage:some View {
+        if game.mode == .care {
+            PetGestureSurface(single:{handleCareGesture(.single)},double:{handleCareGesture(.double)},long:{handleCareGesture(.long)},dragChanged:{translation in
+                guard !care.asleep,scenePhase == .active else{return}
+                if dragMood==nil{careTask?.cancel();care.cancel(toIdle:false);gestureGate.reset();dragMood=care.mood}
+                gazeIndex=animateEffects ? PetGaze.index(x:translation.width,y:translation.height):nil
+                dragX=animateEffects ? min(23,max(-23,translation.width)):0
+                dragY=animateEffects ? min(9,max(-9,translation.height)):0
+            },dragEnded:{translation in
+                let direction=PetGaze.index(x:translation.width,y:translation.height)
+                let didDrag=dragMood != nil
+                dragMood=nil;gazeIndex=nil;dragX=0;dragY=0
+                if didDrag {handleCareGesture(.dragEnd,direction:direction)}
+            },cancelDrag:{
+                if dragMood != nil{dragMood=nil;gazeIndex=nil;dragX=0;dragY=0;care.cancel()}
+            }){petArt}
+            .accessibilityElement(children:.ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Питомец")
+            .accessibilityHint("Коснись для приветствия; удержи для сна. Доступны команды через действия.")
+            .accessibilityAction(.default){handleCareGesture(.single)}
+            .accessibilityAction(named:Text("Играть")){handleCareGesture(.double)}
+            .accessibilityAction(named:Text("Спать")){handleCareGesture(.long)}
+            #if !os(watchOS)
+            .accessibilityAction(named:Text("Бежать влево")){handleCareGesture(.dragEnd,direction:12)}
+            .accessibilityAction(named:Text("Бежать вправо")){handleCareGesture(.dragEnd,direction:4)}
+            #endif
+            .frame(maxWidth:.infinity)
+        }else{
+            // The real reaction game must never wait for double-tap detection.
+            Button(action:touchPet){petArt}.buttonStyle(.plain)
+                .accessibilityLabel(game.mode == .reaction ? "Нажать в игре Реакция":"Питомец")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(game.mode == .reaction ? "Нажать в игре Реакция" : "Погладить питомца")
-        .accessibilityHint(game.mode == .care ? "Можно также перетаскивать питомца внутри этой области." : "")
-        .simultaneousGesture(DragGesture(minimumDistance:12,coordinateSpace:.local)
-            .onChanged { v in
-                guard game.mode == .care,!care.asleep else { return }
-                if dragMood==nil{careTask?.cancel();care.cancel(toIdle:false)}
-                dragX=min(23,max(-23,v.translation.width))
-                dragY=min(9,max(-9,v.translation.height))
-                if abs(v.translation.width)>4 {dragMood=v.translation.width>=0 ? .runRight : .runLeft }
-                else { dragMood = .idle }
-            }.onEnded {_ in
-                guard game.mode == .care else { return }
-                if !animateEffects {dragX=0;dragY=0} else {withAnimation(.easeOut(duration:0.18)){dragX=0;dragY=0}}
-                dragMood=nil
-                if !care.asleep {beginCare(.greet)}
-            })
     }
-
+    private var petArt:some View {
+        pet(puppetMood,replay,gazeIndex)
+            .frame(width:petSize,height:petSize)
+            .overlay(alignment:.topLeading){
+                if game.mode == .care && care.mood == .eating && animateEffects {
+                    Text("◆").font(.system(.caption2,design:.monospaced).weight(.bold))
+                        .offset(x:petSize*(0.1+dropProgress*0.4),y:petSize*(0.03+dropProgress*0.35))
+                        .opacity(1-dropProgress*0.7).accessibilityHidden(true)
+                }
+            }
+            .offset(x:animateEffects ? dragX:0,y:animateEffects ? dragY:0)
+            .frame(width:petSize+46).frame(minHeight:petSize+10)
+    }
+    private func handleCareGesture(_ gesture:PetLocalGesture,direction:Int?=nil){
+        guard game.mode == .care,gestureGate.accept(now:now,active:scenePhase == .active) else{return}
+        if petHaptics{hapticToken &+= 1}
+        beginCare(PetCareGesturePolicy.action(gesture,asleep:care.asleep,direction:direction))
+    }
     private var status:String {
         switch game.mode {
         case .care: return care.text
@@ -188,7 +222,7 @@ struct HappyMacPlayground<Pet:View>: View {
             } else if game.phase == .memoryInput {
                 HStack(spacing:3) {
                     ForEach(HMPSymbol.allCases) { s in
-                        Button { game.memoryTap(s) } label: {Text(s.glyph).font(.title3).frame(maxWidth:.infinity,minHeight:37)}
+                        Button { game.memoryTap(s) } label: {Text(s.glyph).font(.title3).frame(maxWidth:.infinity,minHeight:actionHeight)}
                             .buttonStyle(.bordered)
                             .accessibilityLabel(s.label)
                     }
@@ -212,26 +246,43 @@ struct HappyMacPlayground<Pet:View>: View {
 
     private var careControls:some View {
         VStack(spacing:6){
-            LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5){
+            LazyVGrid(columns:careColumns,spacing:5){
                 ForEach([HMPCareAction.feed,.stretch,.play,.work,.rest,care.asleep ? .wake:.sleep]) { action in
                     Button{beginCare(action)}label:{
                         Label(action.title,systemImage:action.symbol).font(.caption2)
                             .lineLimit(1).minimumScaleFactor(0.65)
-                            .frame(maxWidth:.infinity,minHeight:31)
+                            .frame(maxWidth:.infinity,minHeight:actionHeight)
                     }.buttonStyle(.bordered)
                 }
+            }
+            Button{showGestures.toggle()}label:{HStack{Label("Жесты питомца",systemImage:"hand.tap");Spacer();Image(systemName:showGestures ? "chevron.up":"chevron.down")}.font(.caption2.weight(.semibold)).frame(minHeight:actionHeight)}
+                .buttonStyle(.plain).accessibilityValue(showGestures ? "Развёрнуто":"Свёрнуто")
+            if showGestures{
+                #if os(watchOS)
+                Text("Касание — приветствие. Удержание — сон.").font(.caption2)
+                #else
+                Text("Касание — приветствие. Два касания — игра. Удержание — сон. Перетащи питомца — взгляд и движение.").font(.caption2)
+                #endif
+                Button(care.asleep ? "Разбудить":"Погладить"){handleCareGesture(.single)}
+                    .buttonStyle(.bordered).frame(minHeight:actionHeight)
+                #if !os(watchOS)
+                HStack{
+                    Button("Влево"){handleCareGesture(.dragEnd,direction:12)}.buttonStyle(.bordered)
+                    Button("Вправо"){handleCareGesture(.dragEnd,direction:4)}.buttonStyle(.bordered)
+                }.frame(minHeight:actionHeight)
+                #endif
             }
             if care.fedPixels>0 {Text("Пиксельных угощений: \(care.fedPixels)").font(.caption2).foregroundStyle(.secondary)}
             Button{showPresets.toggle()}label:{
                 HStack{Label("Сценарии",systemImage:"square.grid.2x2");Spacer();Image(systemName:showPresets ? "chevron.up":"chevron.down")}.font(.caption2.weight(.semibold))
             }.buttonStyle(.plain)
             if showPresets {
-                LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5){
+                LazyVGrid(columns:careColumns,spacing:5){
                     ForEach(HMPCarePreset.allCases){preset in
                         Button{choosePreset(preset)}label:{
                             Label(preset.title,systemImage:preset.symbol).font(.caption2)
                                 .lineLimit(1).minimumScaleFactor(0.65)
-                                .frame(maxWidth:.infinity,minHeight:31)
+                                .frame(maxWidth:.infinity,minHeight:actionHeight)
                         }.buttonStyle(.bordered)
                          .accessibilityAddTraits(care.preset==preset ? .isSelected:[])
                     }
@@ -264,11 +315,11 @@ struct HappyMacPlayground<Pet:View>: View {
                         Button(item.name){runner.cancel();_ = runner.start(item)}
                             .buttonStyle(.borderedProminent).tint(.gray).font(.caption2)
                         HStack{
-                            Button{moveScenario(item,-1)}label:{Image(systemName:"arrow.up")}.disabled(i==0)
-                            Button{moveScenario(item,1)}label:{Image(systemName:"arrow.down")}.disabled(i==store.scenarios.count-1)
+                            Button{moveScenario(item,-1)}label:{Image(systemName:"arrow.up")}.accessibilityLabel("Поднять сценарий").disabled(i==0)
+                            Button{moveScenario(item,1)}label:{Image(systemName:"arrow.down")}.accessibilityLabel("Опустить сценарий").disabled(i==store.scenarios.count-1)
                             Spacer(minLength:0)
-                            Button{editingScenario=item}label:{Image(systemName:"pencil")}
-                            Button(role:.destructive){deleteScenario=item;showDeleteConfirmation=true}label:{Image(systemName:"trash")}
+                            Button{editingScenario=item}label:{Image(systemName:"pencil")}.accessibilityLabel("Редактировать сценарий")
+                            Button(role:.destructive){deleteScenario=item;showDeleteConfirmation=true}label:{Image(systemName:"trash")}.accessibilityLabel("Удалить сценарий")
                         }.font(.caption2).buttonStyle(.bordered)
                     }.padding(3).overlay(Rectangle().stroke(.foreground.opacity(0.25),lineWidth:1))
                 }
@@ -368,16 +419,20 @@ struct HappyMacPlayground<Pet:View>: View {
     }
     private func touchPet(){
         if game.mode == .reaction {game.reactionTap(now:now);if game.phase == .finished {readyTask?.cancel();readyTask=nil};return}
-        guard game.mode == .care else{return}
-        beginCare(care.asleep ? .wake:.greet)
+        if game.mode == .care{handleCareGesture(.single)}
+        else if scenePhase == .active,gestureGate.accept(now:now,active:true){
+            // Preserve the actual game state; replay its current authored pose.
+            gameTouchReplay &+= 1
+            if petHaptics{hapticToken &+= 1}
+        }
     }
     private func beginCare(_ action:HMPCareAction){
-        careTask?.cancel();dragMood=nil;dragX=0;dragY=0
+        careTask?.cancel();dragMood=nil;gazeIndex=nil;dragX=0;dragY=0
         let token=care.begin(action,now:now)
         runCare(token)
     }
     private func choosePreset(_ preset:HMPCarePreset){
-        careTask?.cancel();dragMood=nil;dragX=0;dragY=0
+        careTask?.cancel();dragMood=nil;gazeIndex=nil;dragX=0;dragY=0
         let token=care.choose(preset,now:now)
         runCare(token)
     }
@@ -396,7 +451,7 @@ struct HappyMacPlayground<Pet:View>: View {
     }
     private func cancelTasks(){readyTask?.cancel();readyTask=nil;careTask?.cancel();careTask=nil}
     private func pause(){
-        cancelTasks();game.reset();care.cancel();runner.cancel();dragX=0;dragY=0;dragMood=nil;dropProgress=0
+        cancelTasks();game.reset();care.cancel();runner.cancel();dragX=0;dragY=0;dragMood=nil;gazeIndex=nil;gestureGate.reset();dropProgress=0
     }
 }
 
@@ -427,10 +482,10 @@ struct HMPScenarioEditor:View {
                         VStack(alignment:.leading,spacing:2){
                             Text("\(i+1). "+step.title).font(.caption2)
                             HStack{
-                                Button{move(i,-1)}label:{Image(systemName:"arrow.up")}.disabled(i==0)
-                                Button{move(i,1)}label:{Image(systemName:"arrow.down")}.disabled(i==draft.steps.count-1)
+                                Button{move(i,-1)}label:{Image(systemName:"arrow.up")}.accessibilityLabel("Поднять шаг").disabled(i==0)
+                                Button{move(i,1)}label:{Image(systemName:"arrow.down")}.accessibilityLabel("Опустить шаг").disabled(i==draft.steps.count-1)
                                 Spacer(minLength:0)
-                                Button(role:.destructive){draft.steps.remove(at:i)}label:{Image(systemName:"minus.circle")}
+                                Button(role:.destructive){draft.steps.remove(at:i)}label:{Image(systemName:"minus.circle")}.accessibilityLabel("Убрать шаг")
                             }.font(.caption).buttonStyle(.bordered)
                         }.padding(4).overlay(Rectangle().stroke(.foreground.opacity(0.25),lineWidth:1))
                     }

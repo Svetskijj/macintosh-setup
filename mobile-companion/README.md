@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.20 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.21 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -137,3 +137,7 @@ Eight local care actions, seven presets (Morning, Work, Focus, Break, Sport, Res
 ### 0.20 Optional Assistant and simplified Home
 
 Optional generic Assistant, hidden on untouched installs, blank local display name/URL/draft. Existing valid strict route and local draft preserved; explicit profile name/visibility and approved official ChatGPT, Gemini or Copilot HTTPS root or strict legacy ChatGPT /dots link. No arbitrary host or URL, automatic opening, login, reading or sending. iPhone explicit local-only copy/user opens service and sends independently. Watch follows OS availability. Hidden module redirects stale shortcuts to Settings; static gallery retains generic non-personal tile. Simpler Home with Pet/Games prominent, labelled Clock/Timer and immediately visible Settings, secondary collapsed modules/shortcuts, optional inline Try/Skip persists dismissal, 44pt primary targets and single-column accessibility layout. Both generic SDKs and regression tests passed; actual signed iPhone0.20 installed independently verified, Watch last verified0.11. No actual user config/link/draft accessed, no runtime/UI placement or human study tested.
+
+### 0.21 Local gestures and safe note draft recovery
+
+Ten pet care actions, 16-direction gaze, iPhone local tap/double/hold/drag and smaller Watch tap/hold, distinct real observed timer-completion/charge edges, priority guards, finite cooldown and stale expiry, Reduce Motion and default-off haptics. Only the exact validated local owner-supplied atlas or generic original fallback; no system input observation, private records, fake health/music activity or background capture. Notes persists a separate bounded dirty local editor draft, restores it without replacing the committed book, exact identity/conflict guards, explicit Save or Discard, handles app reopen/crash-after-save; draft excluded from book export and settings transfer. Synthetic tests and full neutral both SDK builds passed; physical iPhone0.21 independently confirmed installed, Watch last verified0.11, no actual physical gesture, alert, user note, permission or widget UI tested.
