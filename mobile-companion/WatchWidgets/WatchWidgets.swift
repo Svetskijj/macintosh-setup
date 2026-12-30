@@ -2,33 +2,21 @@ import SwiftUI
 import WidgetKit
 private let launchURL = URL(string: "macintoshwatch://timer")!
 private let toolsURL = URL(string:"macintoshwatch://toolbox")!
+private let calendarURL = URL(string:"macintoshwatch://calendar")!
+private let petURL = URL(string:"macintoshwatch://pet")!
 struct WatchEntry: TimelineEntry { let date: Date }
 struct WatchProvider: TimelineProvider {
     func placeholder(in context: Context) -> WatchEntry { WatchEntry(date: .now) }
     func getSnapshot(in context: Context, completion: @escaping (WatchEntry) -> Void) { completion(placeholder(in: context)) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<WatchEntry>) -> Void) {
-        let now=Date(),cal=Calendar.autoupdatingCurrent
-        let next=cal.date(byAdding:.hour,value:1,to:cal.dateInterval(of:.hour,for:now)?.start ?? now) ?? now.addingTimeInterval(3600)
-        let dates=[now]+(0..<8).compactMap{cal.date(byAdding:.hour,value:$0,to:next)}
-        completion(Timeline(entries:dates.map{WatchEntry(date:$0)},policy:.after(next.addingTimeInterval(8*3600))))
+        let plan=AccessoryDatePlan.entries(from:Date())
+        completion(Timeline(entries:plan.dates.map{WatchEntry(date:$0)},policy:.after(plan.reload)))
     }
 }
 struct WatchPetGlanceView:View {
     @Environment(\.widgetFamily) private var family
     let date:Date
-    var body:some View {
-        if family == .accessoryRectangular {
-            HStack(spacing:5) {
-                StaticWidgetPet().frame(width:30,height:32)
-                VStack(alignment:.leading,spacing:2) {
-                    Text(date,format:.dateTime.weekday(.abbreviated).day().month(.abbreviated)).font(.system(.caption2,design:.monospaced)).lineLimit(1)
-                    Label("Таймер",systemImage:"timer").font(.caption2)
-                }
-            }
-        } else {
-            StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
-        }
-    }
+    var body:some View {RetroAccessoryLauncher(family:family,action:.timer)}
 }
 struct WatchGlance: Widget {
     var body: some WidgetConfiguration {
@@ -40,41 +28,55 @@ struct WatchGlance: Widget {
         }
         .configurationDisplayName("Macintosh Timer")
         .description("Быстрое открытие таймера с циферблата или Smart Stack.")
-        .supportedFamilies([.accessoryCircular, .accessoryRectangular])
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
+}
+struct WatchCalendarView:View {
+    @Environment(\.widgetFamily) private var family
+    let date:Date
+    var body:some View {RetroAccessoryDate(family:family,date:date)}
 }
 struct WatchCalendar:Widget {
     var body:some WidgetConfiguration {
         StaticConfiguration(kind:"MacintoshWatchCalendar",provider:WatchProvider()) { entry in
-            VStack(alignment:.leading,spacing:2) {
-                Text(entry.date,format:.dateTime.weekday(.abbreviated).month(.abbreviated)).font(.system(.caption2,design:.monospaced))
-                Text(entry.date,format:.dateTime.day()).font(.system(.title2,design:.monospaced)).monospacedDigit()
-            }
-            .widgetURL(launchURL)
-            .accessibilityLabel(entry.date.formatted(date:.complete,time:.omitted))
-            .containerBackground(.black,for:.widget)
+            WatchCalendarView(date:entry.date)
+                .widgetURL(calendarURL)
+                .containerBackground(.black,for:.widget)
         }
         .configurationDisplayName("Macintosh Calendar")
-        .description("Системная дата без доступа к личному календарю.")
-        .supportedFamilies([.accessoryRectangular])
+        .description("Системная дата и неделя без доступа к личному календарю.")
+        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
+}
+struct WatchActionView:View {
+    @Environment(\.widgetFamily) private var family
+    let action:RetroAccessoryAction
+    var body:some View {RetroAccessoryLauncher(family:family,action:action)}
 }
 struct WatchTools:Widget {
     var body:some WidgetConfiguration {
         StaticConfiguration(kind:"MacintoshWatchTools",provider:WatchProvider()) { _ in
-            HStack(spacing:4) {
-                StaticWidgetPet().frame(width:26,height:28)
-                Image(systemName:"wrench.and.screwdriver").font(.caption2)
-            }
-            .widgetURL(toolsURL)
-            .accessibilityLabel("Открыть инструменты")
-            .containerBackground(.black,for:.widget)
+            WatchActionView(action:.tools)
+                .widgetURL(toolsURL)
+                .containerBackground(.black,for:.widget)
         }
         .configurationDisplayName("Macintosh Tools")
-        .description("Быстрый переход к калькулятору, времени и дате.")
-        .supportedFamilies([.accessoryCircular,.accessoryRectangular])
+        .description("Быстрый переход к собственным инструментам.")
+        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
+    }
+}
+struct WatchPet:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshWatchPetLauncher",provider:WatchProvider()) { _ in
+            WatchActionView(action:.pet)
+                .widgetURL(petURL)
+                .containerBackground(.black,for:.widget)
+        }
+        .configurationDisplayName("Happy Mac")
+        .description("Статичный питомец и быстрый переход к играм; не показывает непроверенное состояние.")
+        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
 @main struct WatchWidgetBundle: WidgetBundle {
-    var body: some Widget { WatchGlance(); WatchCalendar(); WatchTools() }
+    var body: some Widget { WatchGlance(); WatchCalendar(); WatchTools(); WatchPet() }
 }

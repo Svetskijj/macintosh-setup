@@ -55,3 +55,8 @@ expect(MobileRoute.parse(URL(string:"https://toolbox")!,expectedScheme:"macintos
 expect(MobileRoute.parse(URL(string:"macintoshcompanion://toolbox?data=anything")!,expectedScheme:"macintoshcompanion")==nil,"payload rejected")
 expect(MobileRoute.parse(URL(string:"macintoshcompanion://unknown")!,expectedScheme:"macintoshcompanion")==nil,"unknown route rejected")
 print("PASS: strict local route allowlist")
+
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://calendar")!,expectedScheme:"macintoshcompanion") == .calendar,"phone calendar widget route")
+expect(MobileRoute.parse(URL(string:"macintoshwatch://pet")!,expectedScheme:"macintoshwatch") == .pet,"watch pet widget route")
+expect(MobileRoute.parse(URL(string:"macintoshwatch://calendar?events=all")!,expectedScheme:"macintoshwatch")==nil,"calendar payload rejected")
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://pet#state")!,expectedScheme:"macintoshcompanion")==nil,"pet fragment rejected")

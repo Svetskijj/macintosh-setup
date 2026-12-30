@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.13 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.14 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -100,4 +100,8 @@ Explicit RUS/ENG/123/#+= tabs, active shift/caps, proportional keys, a wide spac
 
 Original public pixel-icon pack happy-mac-companion glyph, 32x32, generated to opaque 1024x1024 sRGB PNG with integer nearest-neighbor scaling and padding. Native AppIcon asset catalogs for iPhone and watchOS app targets; no private art, third-party icon modifications or new capabilities. All functionality and existing IDs unchanged.
 
-Exact local and neutral 0.13 generic simulator SDKs passed both targets. Official assetutil verified AppIcon 1024x1024 Icon Image renditions in both actual Assets.car payloads and CFBundlePrimaryIcon points to AppIcon. No runtime springboard visual check.
+### 0.14 Lock Screen accessory widgets
+
+Dedicated neutral pixel Date, Timer, Tools and Happy Mac accessory widgets, including supported Watch families. Date uses calendar-day boundaries; launchers open their own app controls; no fake countdown or battery. The existing actual Timer Live Activity is unchanged. Widget placement is user-controlled and not automatically modified.
+
+Verification: both generic simulator SDKs and synthetic timer, pose, route, calendar midnight and DST checks passed. Physical signed iPhone 0.14 installed and independently verified; Watch retains last verified 0.11. The widget gallery names are Macintosh Timer, Macintosh Calendar, Macintosh Tools, and Happy Mac. The user adds supported widgets or complications via native customization; no actual placement was verified.

@@ -4,6 +4,8 @@ import ActivityKit
 
 private let launchURL = URL(string: "macintoshcompanion://timer")!
 private let toolsURL = URL(string: "macintoshcompanion://toolbox")!
+private let calendarURL = URL(string:"macintoshcompanion://calendar")!
+private let petURL = URL(string:"macintoshcompanion://pet")!
 
 struct Countdown: View {
     let state: SessionActivity.ContentState
@@ -99,6 +101,11 @@ struct LauncherProvider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (LauncherEntry) -> Void) { completion(placeholder(in: context)) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<LauncherEntry>) -> Void) {
         let now=Date()
+        if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(context.family) {
+            let plan=AccessoryDatePlan.entries(from:now)
+            completion(Timeline(entries:plan.dates.map{LauncherEntry(date:$0)},policy:.after(plan.reload)))
+            return
+        }
         let cal=Calendar.autoupdatingCurrent
         let minute=cal.dateInterval(of:.minute,for:now)?.start ?? now
         let next=cal.date(byAdding:.minute,value:15-(cal.component(.minute,from:minute)%15),to:minute) ?? now.addingTimeInterval(900)
@@ -145,7 +152,9 @@ struct PhoneLauncherView: View {
     @Environment(\.widgetFamily) private var family
     let entry:LauncherEntry
     var body:some View {
-        if family == .systemMedium {
+        if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(family) {
+            RetroAccessoryLauncher(family:family,action:.timer)
+        } else if family == .systemMedium {
             HStack(spacing:12) {
                 StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
                 VStack(alignment:.leading,spacing:5) {
@@ -176,26 +185,58 @@ struct PhoneLauncher: Widget {
         }
         .configurationDisplayName("Macintosh Timer")
         .description("Питомец и быстрый переход к собственному таймеру. Средний виджет также показывает дату и снимок времени.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+struct PhoneDateWidgetView:View {
+    @Environment(\.widgetFamily) private var family
+    let date:Date
+    var body:some View {
+        Group {
+            if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(family) {
+                RetroAccessoryDate(family:family,date:date)
+            } else {
+                RetroDatePanel(date:date,calendar:true,compact:false)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+            }
+        }.widgetURL(calendarURL).containerBackground(.black,for:.widget)
     }
 }
 struct RetroCalendarWidget: Widget {
     var body:some WidgetConfiguration {
         StaticConfiguration(kind:"MacintoshRetroCalendar",provider:LauncherProvider()) { entry in
-            RetroDatePanel(date:entry.date,calendar:true,compact:false)
-                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-                .widgetURL(launchURL)
-                .containerBackground(.black,for:.widget)
+            PhoneDateWidgetView(date:entry.date)
         }
         .configurationDisplayName("Macintosh Calendar")
-        .description("Дата, неделя и снимок системного времени. Без личных событий и допуска к календарю.")
-        .supportedFamilies([.systemSmall,.systemMedium])
+        .description("Системная дата и неделя. Домашний виджет также показывает снимок времени. Без личных событий; нажми для перехода к календарю.")
+        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
-struct PhoneToolsWidget:Widget {
+struct PhonePetWidget:Widget {
     var body:some WidgetConfiguration {
-        StaticConfiguration(kind:"MacintoshToolsLauncher",provider:LauncherProvider()) { _ in
-            VStack(alignment:.leading,spacing:6) {
+        StaticConfiguration(kind:"MacintoshPetLauncher",provider:LauncherProvider()) { _ in
+            PhonePetWidgetView()
+        }
+        .configurationDisplayName("Happy Mac")
+        .description("Статичная поза питомца и быстрый переход к играм. Не показывает непроверенное текущее состояние.")
+        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
+    }
+}
+struct PhonePetWidgetView:View {
+    @Environment(\.widgetFamily) private var family
+    var body:some View {
+        RetroAccessoryLauncher(family:family,action:.pet)
+            .widgetURL(petURL).containerBackground(.black,for:.widget)
+    }
+}
+struct PhoneToolsWidgetView:View {
+    @Environment(\.widgetFamily) private var family
+    var body:some View {
+        Group {
+            if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(family) {
+                RetroAccessoryLauncher(family:family,action:.tools)
+            } else {
+                VStack(alignment:.leading,spacing:6) {
                 StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
                 Link(destination:toolsURL) {
                     Label("Tools",systemImage:"wrench.and.screwdriver").font(.system(.caption,design:.monospaced))
@@ -203,13 +244,21 @@ struct PhoneToolsWidget:Widget {
                 Link(destination:launchURL) {
                     Label("Timer",systemImage:"timer").font(.system(.caption2,design:.monospaced))
                 }.accessibilityLabel("Open local focus timer")
-            }.widgetURL(toolsURL).containerBackground(.black,for:.widget)
+                }
+            }
+        }.widgetURL(toolsURL).containerBackground(.black,for:.widget)
+    }
+}
+struct PhoneToolsWidget:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshToolsLauncher",provider:LauncherProvider()) { _ in
+            PhoneToolsWidgetView()
         }
         .configurationDisplayName("Macintosh Tools")
         .description("Quick access to the local calculator, tools and focus timer. No personal data.")
-        .supportedFamilies([.systemSmall,.systemMedium])
+        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
 @main struct PhoneWidgetBundle: WidgetBundle {
-    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget(); PhoneToolsWidget() }
+    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget(); PhoneToolsWidget(); PhonePetWidget() }
 }

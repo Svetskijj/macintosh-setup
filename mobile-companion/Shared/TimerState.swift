@@ -57,7 +57,7 @@ struct Session: Codable, Hashable, Sendable {
 
 // Strict local routes. No external URL, network call, imported data or automatic transfer.
 enum MobileRoute:String {
-    case timer, toolbox
+    case timer, toolbox, calendar, pet
     static func parse(_ url:URL, expectedScheme:String)->Self? {
         guard let c=URLComponents(url:url,resolvingAgainstBaseURL:false),
               c.scheme?.lowercased()==expectedScheme.lowercased(),

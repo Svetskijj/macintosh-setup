@@ -35,6 +35,8 @@ import SwiftUI
                 switch MobileRoute.parse(url,expectedScheme:"macintoshwatch") {
                 case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()
                 case .toolbox: toolboxVisible=true
+                case .calendar: toolboxVisible=false; playgroundVisible=false; controlsVisible=false; calendarVisible=true
+                case .pet: toolboxVisible=false; calendarVisible=false; controlsVisible=false; playgroundVisible=true
                 case nil:break
                 }
             }
