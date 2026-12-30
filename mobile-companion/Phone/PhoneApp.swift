@@ -29,6 +29,10 @@ import AppIntents
               VStack(spacing: 14) {
                 MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                     openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                AccessibleModuleGrid {
+                    moduleButton("Здоровье","heart.text.square",.health)
+                    moduleButton("Система","gauge.with.dots.needle.67percent",.care)
+                }
                 moduleButton("Настройки","gearshape",.settings)
                 if homeModules {
                 Button{showModuleList.toggle()}label:{
@@ -67,11 +71,11 @@ import AppIntents
             .background(highContrast ? Color.black : Color(red: 0.075, green: 0.08, blue: 0.09))
             .preferredColorScheme(.dark)
             .onOpenURL { url in
-                if let route=MobileRoute.parse(url,expectedScheme:"macintoshcompanion"){openModule(route)}
+                if activeModule==nil,let route=MobileRoute.parse(url,expectedScheme:"macintoshcompanion"){openModule(route)}
             }
             .onChange(of:moduleRouter.pending,initial:true){_,ticket in
                 if let ticket {Task{@MainActor in
-                    if let route=moduleRouter.consume(ticket){openModule(route)}
+                    if let route=moduleRouter.consume(ticket),activeModule==nil{openModule(route)}
                 }}
             }
             .sheet(item:$activeModule){ request in
@@ -102,6 +106,8 @@ import AppIntents
     }
     @ViewBuilder private func moduleSheet(_ route:MobileRoute)->some View {
         switch route {
+        case .health:HubHealthRoot()
+        case .care:HubCareView()
         case .keyboard:KeyboardGuideView()
         case .bro:BroMobileView()
         case .calendar:GraphiteCalendarView(demo:false)

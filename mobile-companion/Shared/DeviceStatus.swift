@@ -6,6 +6,43 @@ import UIKit
 import WatchKit
 #endif
 
+// Two screen-owned monitors may overlap briefly during their presentation animation.
+// One shared refcount restores the pre-app battery-monitoring flag only on last release.
+struct BatteryLeaseState {
+    private(set) var count=0
+    private(set) var prior:Bool?
+    mutating func acquire(previous:Bool)->Bool {
+        if count==0{prior=previous}
+        count+=1;return count==1
+    }
+    mutating func release()->Bool? {
+        guard count>0 else{return nil}
+        count-=1
+        if count==0{let value=prior;prior=nil;return value}
+        return nil
+    }
+}
+@MainActor private enum BatteryMonitoringLease {
+    static var state=BatteryLeaseState()
+    static func acquire(){
+        #if os(iOS)
+        let device=UIDevice.current
+        #elseif os(watchOS)
+        let device=WKInterfaceDevice.current()
+        #endif
+        #if os(iOS) || os(watchOS)
+        if state.acquire(previous:device.isBatteryMonitoringEnabled){device.isBatteryMonitoringEnabled=true}
+        #endif
+    }
+    static func release(){
+        #if os(iOS)
+        if let value=state.release(){UIDevice.current.isBatteryMonitoringEnabled=value}
+        #elseif os(watchOS)
+        if let value=state.release(){WKInterfaceDevice.current().isBatteryMonitoringEnabled=value}
+        #endif
+    }
+}
+
 /// Foreground-only public device summaries, without SSID/IP, history or telemetry.
 @MainActor final class DeviceStatusModel: ObservableObject {
     @Published private(set) var batteryLevel: Double?
@@ -45,17 +82,11 @@ import WatchKit
     }
     private var generation = UUID()
     private var monitor: NWPathMonitor?
-    private var previousBatteryMonitoring: Bool?
+    private var holdsBatteryLease=false
     func start() {
         stop()
         let id = UUID(); generation = id
-        #if os(iOS)
-        previousBatteryMonitoring = UIDevice.current.isBatteryMonitoringEnabled
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        #elseif os(watchOS)
-        previousBatteryMonitoring = WKInterfaceDevice.current().isBatteryMonitoringEnabled
-        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
-        #endif
+        BatteryMonitoringLease.acquire();holdsBatteryLease=true
         sampleBattery()
         let m = NWPathMonitor()
         m.pathUpdateHandler = { [weak self] path in
@@ -72,18 +103,11 @@ import WatchKit
         generation = UUID()
         monitor?.cancel()
         monitor = nil
-        if let previous = previousBatteryMonitoring {
-            #if os(iOS)
-            UIDevice.current.isBatteryMonitoringEnabled = previous
-            #elseif os(watchOS)
-            WKInterfaceDevice.current().isBatteryMonitoringEnabled = previous
-            #endif
-        }
-        previousBatteryMonitoring = nil
+        if holdsBatteryLease{BatteryMonitoringLease.release();holdsBatteryLease=false}
         batteryLevel = nil; charge = .unknown; connection = .unknown
     }
     func sampleBattery() {
-        guard previousBatteryMonitoring != nil else { return }
+        guard holdsBatteryLease else { return }
         #if os(iOS)
         let device = UIDevice.current
         let reading = device.batteryLevel

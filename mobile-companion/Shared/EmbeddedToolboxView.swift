@@ -204,6 +204,7 @@ struct ModuleLaunchRequest:Identifiable,Equatable {
     static let shared=ModuleLaunchRouter()
     @Published private(set) var pending:ModuleLaunchRequest?
     func request(_ route:MobileRoute){
+        guard !route.requiresExplicitTap else{return}
         #if os(watchOS)
         guard route.supported(on:.watch) else{return}
         #else
@@ -217,9 +218,9 @@ struct ModuleLaunchRequest:Identifiable,Equatable {
     }
 }
 enum MacintoshModule: String,AppEnum {
-    case timer, toolbox, calendar, pet, clock, settings, reminders, bro
+    case timer, toolbox, calendar, pet, clock, settings, reminders, bro, notes
     #if os(iOS)
-    case camera, video, photos, notes, keyboard
+    case camera, video, photos, keyboard
     #endif
     static var typeDisplayRepresentation:TypeDisplayRepresentation = "Macintosh module"
     #if os(iOS)
@@ -231,7 +232,7 @@ enum MacintoshModule: String,AppEnum {
     #else
     static var caseDisplayRepresentations:[MacintoshModule:DisplayRepresentation]=[
         .timer:"Таймер",.toolbox:"Инструменты",.calendar:"Календарь",
-        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Ассистент"
+        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Ассистент",.notes:"Блокнот"
     ]
     #endif
     var route:MobileRoute?{MobileRoute(rawValue:rawValue)}

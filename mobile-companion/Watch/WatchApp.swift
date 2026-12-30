@@ -22,12 +22,15 @@ import SwiftUI
                 VStack(spacing:8) {
                     MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                         openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                    Button {openModule(.health)} label:{Label("Здоровье",systemImage:"heart.text.square").font(.caption).frame(minHeight:44)}.buttonStyle(.bordered)
+                    Button {openModule(.care)} label:{Label("Система",systemImage:"gauge").font(.caption).frame(minHeight:44)}.buttonStyle(.bordered)
                     Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2).frame(minHeight:44)}
                     if homeModules {
                     Button{showModules.toggle()}label:{HStack{Text("Все модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}.frame(minHeight:44)}.font(.caption)
                         .accessibilityValue(showModules ? "Развёрнуто":"Свёрнуто")
                     if showModules {
                         VStack(spacing:4){
+                        Button {openModule(.notes)} label:{Label("Заметки",systemImage:"note.text").font(.caption2).frame(minHeight:44)}
                         Button {openModule(.toolbox)} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
                         Button {openModule(.calendar)} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
                         Button {openModule(.reminders)} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
@@ -39,11 +42,11 @@ import SwiftUI
             }.preferredColorScheme(.dark)
             .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
             .onOpenURL { url in
-                if let route=MobileRoute.parse(url,expectedScheme:"macintoshwatch"){openModule(route)}
+                if activeModule==nil,let route=MobileRoute.parse(url,expectedScheme:"macintoshwatch"){openModule(route)}
             }
             .onChange(of:moduleRouter.pending,initial:true){_,ticket in
                 if let ticket{Task{@MainActor in
-                    if let route=moduleRouter.consume(ticket){openModule(route)}
+                    if let route=moduleRouter.consume(ticket),activeModule==nil{openModule(route)}
                 }}
             }
             .sheet(item:$activeModule){request in moduleSheet(request.route).id(request.id)}
@@ -57,6 +60,8 @@ import SwiftUI
     }
     @ViewBuilder private func moduleSheet(_ route:MobileRoute)->some View {
         switch route {
+        case .health:HubHealthRoot()
+        case .care:HubCareView()
         case .bro:BroMobileView()
         case .calendar:GraphiteCalendarView(demo:false)
         case .reminders:GraphiteRemindersView(demo:false)
@@ -65,10 +70,10 @@ import SwiftUI
                     model.select(kind);return true
                 }) {mood,replay,gaze in PlaygroundSprite(mood:mood,replay:replay,gazeIndex:gaze)}
         case .settings:CompanionSettingsView(model:model)
-        case .toolbox,.clock:EmbeddedToolboxView(initialPage:route == .clock ? .clock:.calc).id(route)
+        case .toolbox,.clock,.notes:EmbeddedToolboxView(initialPage:route == .clock ? .clock:route == .notes ? .notes:.calc).id(route)
         case .timer:
             ScrollView{TimerView(model:model)}.navigationTitle("Таймер")
-        case .camera,.video,.photos,.notes,.keyboard:EmptyView()
+        case .camera,.video,.photos,.keyboard:EmptyView()
         }
     }
 }

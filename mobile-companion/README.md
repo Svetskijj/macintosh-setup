@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.21 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.22 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -118,8 +118,8 @@ Macintosh foreground app opens on the pet hero and secondary timer state, with a
 
 Verification: exact combined generic iOS/watchOS SDK builds and synthetic route, module metadata, timer/alert, clock and calendar regression tests PASS. Official signed physical iPhone 0.17 installed independently verified. Watch retains last verified 0.11 due disconnected transport. New display name Macintosh; no user Home Screen or shortcut placement modified. See [manual separate-icon guide](Home-Icons-Guide.txt).
 
-### 0.18 Notes and Settings
-The Toolbox Notes tab adds a local multi-note core. The separately staged Mac Toolbox 1.2 candidate uses the same format but is not installed or included in this release; existing Mac Toolbox1.1 accepts legacy JSON v1 / plain text, so single-note TXT export is a manual interchange option.
+### Notes candidate
+The Toolbox Notes tab now shares the same local multi-note core as Mac Toolbox.
 On Watch the Notes tab supports standard watch text entry, search, pin, tags,
 archive and restore. Mac/iPhone support explicit file selection for JSON v2
 export/import, legacy v1 and UTF-8 TXT import and body-only TXT export.
@@ -128,16 +128,39 @@ No automatic sync, cloud entitlement, Apple Notes API, background read, or
 silent replacement. Import retains both conflicting revisions and ignores
 repeated unchanged imports; malformed or oversized data remains unchanged.
 
-Expanded own Settings: searchable app-only palette/accessibility/pet/clock/navigation options and timer alerts, 10-field strictly validated preferences import/export with preview/apply and reset of only the visual preferences. No real permission changes, account data or cross-app preference writes. Verification: exact neutral SDK builds and synthetic Settings/Notes/route/clock/timer tests passed; actual signed iPhone0.18 independently confirmed installed, Watch last verified0.11. No real notes, preferences, permissions, widget placement or UI runtime tested.
+### 0.19 PetCare
 
-### 0.19 Virtual pet care and scenarios
+Eight local care actions, original approved local animation adaptations and replay, seven bounded presets including work, twenty local custom scenarios with one to six explicitly selected steps. Each run is explicit foreground user control, no background, network, automatic system actions or private data. Terminal own timer action respects active/paused state. Keep Notes and existing Settings.
 
-Eight local care actions, seven presets (Morning, Work, Focus, Break, Sport, Rest, Evening), and up to twenty custom scenarios of one to six explicit steps. The virtual care animations adapt the existing local art or generic fallback, not newly authored approved poses. Running a scenario only selects it; each step requires Execute. Safe own-module navigation or timer preset selection only at final step; active/paused timer never replaced; actual start remains in timer UI. Confirmed one-scenario deletion, no background, arbitrary URL/command, health activity, cross-device sync or automatic system actions. Synthetic tests and exact generic both SDK builds passed; physical iPhone 0.19 independently confirmed installed, Watch 0.11 last verified. No actual user scenario/prefs accessed and no physical UI tested.
+### Optional assistant
+The optional local assistant module defaults to hidden on clean installations. It has no default account, URL or personal name. Existing valid legacy chat links and drafts are preserved. Enable or hide it in Settings → Modules, and explicitly configure the local display name and one of the allowlisted HTTPS public service entry points or a strict legacy ChatGPT /dots URL. No service is contacted on setup; opening is an explicit action, copying uses device-local clipboard on iPhone, and sending is always manual. The legacy `bro` deep link remains stable; if hidden it opens Settings. Static widget and Shortcuts labels stay generic because extensions cannot access app-private preferences; these never expose a configured name, link or draft. Appearance export/reset does not contain these choices or data.
 
-### 0.20 Optional Assistant and simplified Home
+### 0.20 Optional Assistant and simpler Home
 
-Optional generic Assistant, hidden on untouched installs, blank local display name/URL/draft. Existing valid strict route and local draft preserved; explicit profile name/visibility and approved official ChatGPT, Gemini or Copilot HTTPS root or strict legacy ChatGPT /dots link. No arbitrary host or URL, automatic opening, login, reading or sending. iPhone explicit local-only copy/user opens service and sends independently. Watch follows OS availability. Hidden module redirects stale shortcuts to Settings; static gallery retains generic non-personal tile. Simpler Home with Pet/Games prominent, labelled Clock/Timer and immediately visible Settings, secondary collapsed modules/shortcuts, optional inline Try/Skip persists dismissal, 44pt primary targets and single-column accessibility layout. Both generic SDKs and regression tests passed; actual signed iPhone0.20 installed independently verified, Watch last verified0.11. No actual user config/link/draft accessed, no runtime/UI placement or human study tested.
+Optional generic Assistant, blank on new install, local editable name and approved official HTTPS service entry points; legacy strict ChatGPT link and draft retained. Explicit copy/open only, user sends themselves. Simplified primary Pet/Games, labelled Clock and Timer, secondary collapsed modules; optional inline onboarding with explicit Try/Skip. No new permissions or user data changes.
 
-### 0.21 Local gestures and safe note draft recovery
+### Notes draft protection candidate
+An editor records a single bounded local recovery draft under the app-owned
+book key plus .draft.v1 as input changes; the saved book is unchanged until
+Save. Returning to the Notes tab after interruption offers resume or explicit
+discard; no automatic replacement of corrupt recovery contents. Dirty Close
+asks Save/Discard/Continue, interactive dismiss is disabled while dirty.
+Pending draft blocks a second editor/import, stale recovery or saved book is
+rejected. Limit 1 MiB per recovery; oversized mutation rejected without
+truncating the previous draft. Archive changes apply only on Save, no permanent
+deletion. Draft is excluded from saved-book export and ordinary settings export;
+not an independent encrypted store and system backup/force-crash durability has
+not been validated on physical hardware. No claim of human usability metrics.
 
-Ten pet care actions, 16-direction gaze, iPhone local tap/double/hold/drag and smaller Watch tap/hold, distinct real observed timer-completion/charge edges, priority guards, finite cooldown and stale expiry, Reduce Motion and default-off haptics. Only the exact validated local owner-supplied atlas or generic original fallback; no system input observation, private records, fake health/music activity or background capture. Notes persists a separate bounded dirty local editor draft, restores it without replacing the committed book, exact identity/conflict guards, explicit Save or Discard, handles app reopen/crash-after-save; draft excluded from book export and settings transfer. Synthetic tests and full neutral both SDK builds passed; physical iPhone0.21 independently confirmed installed, Watch last verified0.11, no actual physical gesture, alert, user note, permission or widget UI tested.
+### 0.21 Pet interactions and draft protection
+
+Local pet gaze and gestures on supported surfaces, authored atlas only when verified, priority/cooldown and reduce motion, real observed charge/timer completion, optional default-off haptics, and private local Notes draft recovery with explicit save/discard. No background, automatic system actions, data or new permissions.
+
+## 0.22 — Health и System Care внутри одного приложения
+
+- В главном приложении на iPhone и Watch собственные модули «Здоровье» (локальные отметки/история) и «Система» (доступные показатели устройства). Ни одного нового приложения/ID или автоматического доступа к старому контейнеру. Health и Care открываются только явным нажатием. Watch также получил прямой вход в собственные заметки. Предыдущие настройки, питомец, таймер, заметки и их черновики сохранены.
+- HealthKit в этой обычной сборке **выключен**. Прежние разрешения standalone Health не передаются. Код 15 поддерживаемых read-only метрик и единичной явно выбранной записи настроения подготовлен, но без новой конфигурации целевых приложений, provisioning и отдельного разрешения пользователя не запускается. Не включайте capability вслепую. Личный журнал открывается только по нажатию. При inactive/background экран накрывается непрозрачной нейтральной заставкой, показания очищаются, история скрыта до следующего ручного открытия; незаписанный check-in не удаляется. После подтверждённого успешного удаления всего журнала сбрасываются также значения дополнительных шкал.
+- Перенос старого Health: в ранее установленном Health экспортируйте собственный JSON через историю в личную локальную папку; в новом Health нажмите «Перенести журнал из файла…», выберите именно этот файл и подтверждайте только добавление. JSON не зашифрован. Старый источник/файл не удаляется, совпавшие UUID/поля не дублируются, конфликтующие записи не заменяются. Разрешены прежний v2 и новый v3, лимит 4 МиБ/10 000 отметок. Перенесённые отметки нельзя повторно отправить в Apple Health, чтобы избежать дублей разных источников. Watch не переносит файлы и хранит свой независимый журнал; старые приложения Health/Care сохранены. Нет общей синхронизации, доступа к Apple Notes, автоматических действий с личными данными.
+- Care: доступное дисковое место и физическая RAM, батарея/зарядка, тип локального сетевого пути, нагрев, энергосбережение и до 12 измерений только в текущем видимом сеансе. Таймер показывает длительность просмотра, не uptime ОС. Нет системной очистки, общесистемного CPU, чтения чужого кеша/SSID/IP или удаления приложений.
+- Проверки: полные unsigned Release сборки под generic iOS Simulator / watchOS Simulator, синтетические сценарии переноса/дедупликации/конфликта, ограничений/ссылок/файловой защиты, маршрутов, Care lease, заметок, настроек и питомца. Нативный UI privacy cover проверен в изолированном Mac-host preview синтетических данных. Установленные версии 0.22 (build 19) на физическом iPhone и Apple Watch проверены отдельно; это не подтверждает фактический запуск интерфейса, работу HealthKit, миграцию личных данных, VoiceOver, app-switcher timing или размещение виджетов. Старые приложения не удалялись.
+- Подробности и команда тестов: [HUB-QA.md](HUB-QA.md).

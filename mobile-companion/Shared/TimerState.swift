@@ -58,15 +58,17 @@ struct Session: Codable, Hashable, Sendable {
 // Strict local routes. No external URL, network call, imported data or automatic transfer.
 enum MobilePlatform {case phone, watch}
 enum MobileRoute:String,CaseIterable,Identifiable,Sendable {
-    case timer, toolbox, calendar, pet, clock, camera, video, photos, notes, settings, reminders, bro, keyboard
+    case timer, toolbox, calendar, pet, clock, camera, video, photos, notes, settings, reminders, bro, keyboard, health, care
     var id:String{rawValue}
+    // Health and Care are intentionally in-app tap destinations only in this QA candidate.
+    var requiresExplicitTap:Bool{self == .health || self == .care}
     func supported(on platform:MobilePlatform)->Bool {
         switch platform {
         case .phone:return true
         case .watch:
             switch self{
-            case .timer,.toolbox,.calendar,.pet,.clock,.settings,.reminders,.bro:return true
-            case .camera,.video,.photos,.notes,.keyboard:return false
+            case .timer,.toolbox,.calendar,.pet,.clock,.settings,.reminders,.bro,.notes,.health,.care:return true
+            case .camera,.video,.photos,.keyboard:return false
             }
         }
     }
@@ -75,7 +77,7 @@ enum MobileRoute:String,CaseIterable,Identifiable,Sendable {
               c.scheme?.lowercased()==expectedScheme.lowercased(),
               c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,
               c.path.isEmpty || c.path=="/",
-              let host=c.host?.lowercased(),let route=Self(rawValue:host) else{return nil}
+              let host=c.host?.lowercased(),let route=Self(rawValue:host),!route.requiresExplicitTap else{return nil}
         switch expectedScheme.lowercased(){
         case "macintoshcompanion":return route.supported(on:.phone) ? route:nil
         case "macintoshwatch":return route.supported(on:.watch) ? route:nil
