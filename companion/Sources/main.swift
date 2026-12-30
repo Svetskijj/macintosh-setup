@@ -308,7 +308,14 @@ enum SessionPreset:Int,CaseIterable,Identifiable {
     var id:Int {rawValue}
     var title:String {switch self{case .shortBreak:return "Перерыв 5 мин";case .focus:return "Фокус 25 мин";case .deepWork:return "Работа 50 мин"}}
 }
-enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other}
+enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other,treat,playWin}
+enum PixelGame {
+    static let glyphs=["■","▲","●","◆"]
+    static func sequence(_ count:Int)->[Int] {(0..<max(3,min(5,count))).map{_ in Int.random(in:0..<glyphs.count)}}
+    static func matches(_ expected:[Int],_ entered:[Int])->Bool {
+        entered.count<=expected.count && Array(expected.prefix(entered.count))==entered
+    }
+}
 final class CompanionState: ObservableObject {
     @Published var now = Date()
     @Published var deadline: Date?
@@ -331,6 +338,23 @@ final class CompanionState: ObservableObject {
     }
     @Published private(set) var trainingUntil:Date?
     @Published var manualWorking=false
+    @Published private(set) var gamePattern:[Int]=[]
+    @Published private(set) var gameEntered:[Int]=[]
+    @Published private(set) var gameShowing=false
+    @Published private(set) var gameMessage="Запомните рисунок"
+    @Published private(set) var gameLevel=3
+    var roamAction:()->Void={}
+    var feedAction:()->Void={}
+    func beginGame(){gamePattern=PixelGame.sequence(gameLevel);gameEntered=[];gameShowing=true;gameMessage="Запомните рисунок"}
+    func beginGuess(){guard gameShowing,!gamePattern.isEmpty else{return};gameShowing=false;gameMessage="Повторите рисунок"}
+    func guess(_ value:Int){
+        guard !gameShowing,!gamePattern.isEmpty,gameEntered.count<gamePattern.count,PixelGame.glyphs.indices.contains(value) else{return}
+        gameEntered.append(value)
+        guard PixelGame.matches(gamePattern,gameEntered) else{gamePattern=[];gameLevel=3;gameMessage="Не совпало. Попробуйте снова.";return}
+        if gameEntered.count==gamePattern.count{gamePattern=[];gameLevel=min(5,gameLevel+1);gameMessage="Отлично! Следующий раунд.";signal("Игра завершена",reaction:.playWin)}
+    }
+    func resetGame(){gamePattern=[];gameEntered=[];gameShowing=false;gameLevel=3;gameMessage="Запомните рисунок"}
+
     private var workUntil:Date?
     var trainingActive:Bool {trainingUntil.map{$0>now} ?? false}
     var workingActive:Bool {manualWorking || (running && preset != .shortBreak) || (workUntil.map{$0>now} ?? false)}
@@ -789,6 +813,19 @@ struct CompanionView:View {
                     Text("Пульсация статуса, не анализ ритма").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
                 }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             }
+            VStack(alignment:.leading,spacing:6){
+                Text("ИГРЫ И ДВИЖЕНИЕ").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                HStack{Button("Прогулка / стоп",action:state.roamAction);Button("Угостить",action:state.feedAction)}.controlSize(.small)
+                Text(state.gameMessage).font(.system(size:10,design:.monospaced))
+                if state.gameShowing{
+                    Text(state.gamePattern.map{PixelGame.glyphs[$0]}.joined(separator:"  ")).font(.system(size:19,weight:.bold,design:.monospaced))
+                    Button("Готов повторить"){state.beginGuess()}.controlSize(.small)
+                }else if !state.gamePattern.isEmpty{
+                    HStack{ForEach(PixelGame.glyphs.indices,id:\.self){i in Button(PixelGame.glyphs[i]){state.guess(i)}.controlSize(.small)}}
+                    Text("Введено: \(state.gameEntered.count)").font(.caption2)
+                }else{Button("Игра: запомни рисунок"){state.beginGame()}.controlSize(.small)}
+                Button("Сброс игры"){state.resetGame()}.buttonStyle(.plain).font(.caption2)
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             Toggle("Сон питомца",isOn:$state.manualSleep).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
             Toggle("Связать сон с Фокусом",isOn:Binding(get:{state.focusEnabled},set:{state.setFocusSharing($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
                 .help("Только разрешённый общий статус Фокуса, не конкретный режим и не уведомления. "+state.focusMessage)
@@ -861,6 +898,8 @@ struct DesktopMascotView:View {
     let toggleSleep:()->Void
     let toggleTraining:()->Void
     let toggleWorking:()->Void
+    let roam:()->Void
+    let feed:()->Void
     let openTool:(ToolTarget)->Void
     let availability:[ToolTarget:Bool]
     @State private var hovered=false
@@ -904,6 +943,8 @@ struct DesktopMascotView:View {
              Button("Сон / пробуждение",action:toggleSleep)
              Button("Разминка 15 с / стоп",action:toggleTraining)
              Button("Рабочий режим / стоп",action:toggleWorking)
+             Button("Прогулка / стоп",action:roam)
+             Button("Угостить",action:feed)
              ForEach(ToolTarget.allCases){target in
                  Button(target.title){openTool(target)}.disabled(availability[target] != true)
              }
@@ -951,6 +992,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private var workingItem:NSMenuItem?
     private var focusItem:NSMenuItem?
     private var trashItem:NSMenuItem?
+    private var roamTimer:Timer?
+    private var roamDirection:PetDragDirection?
+    private var roamStart:CGFloat?
+    private var roamFrame:CGRect?
     private var dragStart:CGPoint?
     private var dragOrigin:CGPoint?
     private var position=MascotPosition(x:UserDefaults.standard.double(forKey:"desktopMascotX"),y:UserDefaults.standard.double(forKey:"desktopMascotY"))
@@ -982,6 +1027,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
             window.setFrameOrigin(NSPoint(x:v.maxX-frame.width-22,y:v.minY+22))
         } else { window.center() }
         self.window=window
+        state.roamAction={[weak self] in self?.toggleRoam(nil)}
+        state.feedAction={[weak self] in self?.feedPet(nil)}
         state.hide={ [weak self] in self?.window?.orderOut(nil) }
         state.quit={ NSApp.terminate(nil) }
         state.$floating.receive(on:RunLoop.main).sink { [weak self] enabled in self?.window?.level=enabled ? .floating:.normal }.store(in:&observations)
@@ -1026,6 +1073,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         lastScreenCount=NSScreen.screens.count
         screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in
             guard let self else{return}
+            self.stopRoam(update:false)
             if self.dragStart != nil {self.endDrag()}
             self.layoutMascot()
             let count=NSScreen.screens.count
@@ -1048,11 +1096,14 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
                                   toggleSleep:{[weak self] in self?.state.manualSleep.toggle()},
                                   toggleTraining:{[weak self] in self?.state.toggleTraining()},
                                   toggleWorking:{[weak self] in self?.state.toggleWorking()},
+                                  roam:{[weak self] in self?.toggleRoam(nil)},
+                                  feed:{[weak self] in self?.feedPet(nil)},
                                   openTool:{[weak self] target in self?.state.open(target)},availability:state.availability)
         let host=NSHostingController(rootView:view);host.sizingOptions=[]
         mascot.contentViewController=host
     }
     private func layoutMascot(){
+        stopRoam(update:false)
         guard let mascot else{return}
         mascotMenuItem?.state=state.desktopMascot ? .on:.off
         statusToggle?.title=state.desktopMascot ? "Скрыть питомца":"Показать питомца"
@@ -1112,6 +1163,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         training.target=self;menu.addItem(training);trainingItem=training
         let working=NSMenuItem(title:"Рабочий режим",action:#selector(toggleWorking(_:)),keyEquivalent:"")
         working.target=self;menu.addItem(working);workingItem=working
+        let roam=NSMenuItem(title:"Прогулка / стоп",action:#selector(toggleRoam(_:)),keyEquivalent:"")
+        roam.target=self;menu.addItem(roam)
+        let feed=NSMenuItem(title:"Угостить питомца",action:#selector(feedPet(_:)),keyEquivalent:"")
+        feed.target=self;menu.addItem(feed)
         let focus=NSMenuItem(title:"Связать сон с Фокусом",action:#selector(toggleFocus(_:)),keyEquivalent:"")
         focus.target=self;menu.addItem(focus);focusItem=focus
         let trash=NSMenuItem(title:"Реакция на пустую корзину",action:#selector(toggleTrash(_:)),keyEquivalent:"")
@@ -1179,7 +1234,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func reactionPose(_ event:CompanionReaction?)->String? {
         guard let event else{return nil}
         switch event {
-        case .timerDone:return "celebrate"
+        case .timerDone,.playWin:return "celebrate"
+        case .treat:return "wave"
         case .trash:return "trashEmpty"
         case .power:return state.battery.charging ? "celebrate":"wave"
         case .network:return state.network == .connected ? "wave":"sad"
@@ -1214,6 +1270,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     private func updateLook(_ inside:Bool){
         // Only local hover events on the pet; no global monitoring.
+        if inside,roamTimer != nil {stopRoam()}
         let next:Int?
         if inside,dragStart==nil,let panel=mascot {
             let point=NSEvent.mouseLocation
@@ -1224,7 +1281,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func updateMotion(){
         guard presentedPet() else{stopMotion();return}
         let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive)
+        if roamTimer != nil && !canRoam {stopRoam();return}
+        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive,roam:roamDirection)
         if motion.pose != pose {motion.pose=pose}
         if UserDefaults.standard.string(forKey:"desktopMascotCurrentPose") != pose {
             UserDefaults.standard.set(pose,forKey:"desktopMascotCurrentPose")
@@ -1318,7 +1376,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         RunLoop.main.add(timer,forMode:.common);motionTimer=timer;setAnimationDiagnostic(true)
     }
     private func stopMotion(){
-        stopFrameTimer();motionToken+=1;currentPose=nil;hoverDirection=nil
+        stopRoam(update:false);stopFrameTimer();motionToken+=1;currentPose=nil;hoverDirection=nil
         if motion.bob {motion.bob=false}
         if motion.reaction != nil {motion.reaction=nil}
         if motion.frame != nil {motion.frame=nil}
@@ -1327,6 +1385,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     private func dragMascot(){
         guard let mascot,state.desktopMascot else{return}
+        stopRoam(update:false)
         let point=NSEvent.mouseLocation
         if dragStart==nil {
             dragStart=point;dragOrigin=mascot.frame.origin;previousDragPoint=point
@@ -1354,6 +1413,41 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
             UserDefaults.standard.set(position == .initial ? "bottom-left-above-Dock":"screen-relative",forKey:"desktopMascotAnchor")
         }
         updateMotion()
+    }
+    private var canRoam:Bool {
+        presentedPet() && dragStart==nil && !state.resting && !state.lowBattery && !state.workingActive && !state.sessionActive && !state.trainingActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    @objc func feedPet(_ sender:Any?){
+        guard presentedPet(),!state.resting,!state.lowBattery else{return}
+        state.signal("Питомец получил угощение",reaction:.treat)
+    }
+    @objc func toggleRoam(_ sender:Any?){
+        if roamTimer != nil{stopRoam();return}
+        guard canRoam,let panel=mascot,let screen=panel.screen else{state.message="Прогулка недоступна во время сна, работы или ограничений движения.";return}
+        let origin=panel.frame
+        let travel=PetRoamPolicy.distance(origin:origin,visible:screen.visibleFrame)
+        guard abs(travel)>=24 else{return}
+        roamFrame=origin;roamStart=CGFloat(ProcessInfo.processInfo.systemUptime)
+        let timer=Timer(timeInterval:0.1,repeats:true){[weak self] _ in
+            guard let self,let panel=self.mascot,let start=self.roamStart,let frame=self.roamFrame,self.canRoam else{self?.stopRoam();return}
+            let elapsed=CGFloat(ProcessInfo.processInfo.systemUptime)-start
+            if elapsed>=6 {panel.setFrame(frame,display:true);self.stopRoam();return}
+            let offset=PetRoamPolicy.offset(elapsed:elapsed,distance:travel)
+            let movingRight=(elapsed<3) == (travel>0)
+            self.roamDirection=movingRight ? .right:.left
+            panel.setFrameOrigin(NSPoint(x:frame.minX+offset,y:frame.minY))
+            self.updateMotion()
+        }
+        timer.tolerance=0.02;RunLoop.main.add(timer,forMode:.common);roamTimer=timer
+    }
+    private func stopRoam(update:Bool=true){
+        guard roamTimer != nil else{return}
+        roamTimer?.invalidate();roamTimer=nil;roamDirection=nil;roamStart=nil;roamFrame=nil
+        if let panel=mascot,let screen=panel.screen{
+            position=MascotPlacement.position(frame:panel.frame,visible:screen.visibleFrame)
+            UserDefaults.standard.set(position.x,forKey:"desktopMascotX");UserDefaults.standard.set(position.y,forKey:"desktopMascotY")
+        }
+        if update{updateMotion()}
     }
     @objc func toggleMascot(_ sender:Any?){state.desktopMascot.toggle()}
     @objc func show(_ sender:Any?) {
@@ -1386,6 +1480,10 @@ func selfTest()->Bool {
     let pet=MascotPlacement.frame(visible:visible)
     let secondary=CGRect(x:1352,y:100,width:1024,height:700)
     guard !state.focusEnabled,!state.trashWatch,!state.manualSleep,
+          PixelGame.matches([1,2,3],[1,2]),!PixelGame.matches([1,2,3],[1,3]),!PixelGame.matches([1],[1,2]),
+          PetRoamPolicy.offset(elapsed:0,distance:120)==0,PetRoamPolicy.offset(elapsed:3,distance:120)==120,PetRoamPolicy.offset(elapsed:6,distance:120)==0,
+          PetRoamPolicy.distance(origin:pet,visible:visible)>0,
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,roam:.right)=="runRight",
           visible.contains(pet),pet.minX==12,pet.minY==68,pet.width==112,pet.height==122,
           secondary.contains(MascotPlacement.frame(visible:secondary)),state.desktopMascot,
           !MascotPlacement.isDrag(4),MascotPlacement.isDrag(5),
@@ -1417,6 +1515,11 @@ func selfTest()->Bool {
           AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
+    state.beginGame();guard state.gameShowing,state.gamePattern.count==3 else{return false}
+    let pattern=state.gamePattern;state.beginGuess()
+    pattern.forEach{state.guess($0)}
+    guard state.gameLevel==4,state.eventReaction == .playWin else{return false}
+    state.resetGame();guard state.gamePattern.isEmpty,state.gameLevel==3 else{return false}
     state.toggleTraining()
     guard state.trainingActive else{return false}
     state.toggleTraining()
@@ -1448,7 +1551,7 @@ func selfTest()->Bool {
     guard last.desktopMascot else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--preview-test") {
@@ -1477,8 +1580,11 @@ if CommandLine.arguments.contains("--preview-test") {
     preview.toggleTimer();guard preview.pausedSeconds != nil,layout() else{exit(1)}
     preview.resetTimer();preview.selectPreset(.shortBreak);preview.toggleTimer()
     guard preview.breakActive,layout() else{exit(1)}
+    preview.resetTimer();preview.beginGame();guard preview.gameShowing,layout() else{exit(1)}
+    let sample=preview.gamePattern;preview.beginGuess();guard !preview.gameShowing,layout() else{exit(1)}
+    sample.forEach{preview.guess($0)};guard preview.gameLevel==4,layout() else{exit(1)}
     panel.close()
-    print("PASS: actual SwiftUI dashboard hosted and rendered in hidden 326×535 NSWindow; idle/focus/pause/break; no visible window, stored preferences or external action.")
+    print("PASS: actual SwiftUI dashboard hosted and rendered in hidden 326×535 NSWindow; idle/focus/pause/break and pixel memory game display/guess/success; no visible window, stored preferences or external action.")
     exit(0)
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}

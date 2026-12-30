@@ -57,3 +57,29 @@ struct Countdown {
     mutating func toggle(at now:TimeInterval) {update(at:now);if finished{reset()};clock.toggle(at:now)}
     mutating func reset(){clock.reset();finished=false}
 }
+enum ScratchpadTransfer {
+    static let maxCharacters=20_000
+    static let maxBytes=131_072
+    struct Payload:Codable {let schemaVersion:Int;let text:String}
+    enum Problem:Error {case tooLarge,invalid,unsupported,overflow}
+    static func validate(_ text:String)throws->String {
+        guard text.count<=maxCharacters,text.utf8.count<=maxBytes else{throw Problem.tooLarge}
+        return text
+    }
+    static func encode(_ text:String)throws->Data {
+        let data=try JSONEncoder().encode(Payload(schemaVersion:1,text:validate(text)))
+        guard data.count<=maxBytes else{throw Problem.tooLarge}
+        return data
+    }
+    static func decode(_ data:Data,plain:Bool=false)throws->String {
+        guard data.count<=maxBytes else{throw Problem.tooLarge}
+        if plain {guard let text=String(data:data,encoding:.utf8) else{throw Problem.invalid};return try validate(text)}
+        let decoded=try JSONDecoder().decode(Payload.self,from:data)
+        guard decoded.schemaVersion==1 else{throw Problem.unsupported}
+        return try validate(decoded.text)
+    }
+    static func append(_ current:String,_ incoming:String)throws->String {
+        let join=current.isEmpty || incoming.isEmpty ? "":"\n"
+        return try validate(current+join+incoming)
+    }
+}

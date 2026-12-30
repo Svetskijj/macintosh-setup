@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+APP="Macintosh Photos.app"
+mkdir -p "$APP/Contents/MacOS"
+cp Info.plist "$APP/Contents/Info.plist"
+xcrun swiftc -O -target "$(uname -m)-apple-macos13.0" -framework AppKit -framework SwiftUI -framework ImageIO Sources/main.swift -o "$APP/Contents/MacOS/MacintoshPhotos"
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+"$APP/Contents/MacOS/MacintoshPhotos" --self-test

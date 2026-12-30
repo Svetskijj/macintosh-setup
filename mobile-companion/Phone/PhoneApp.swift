@@ -7,11 +7,19 @@ import ActivityKit
     @State private var activityUnavailable = false
     @State private var controlsVisible=false
     @State private var toolboxVisible=false
+    @State private var cameraVisible=false
+    @State private var videoVisible=false
+    @State private var photosVisible=false
+    @State private var settingsVisible=false
+    @State private var playgroundVisible=false
+    @State private var calendarVisible=false
+    @State private var remindersVisible=false
+    @AppStorage("mobileContrast") private var highContrast=false
     private struct SyncKey: Hashable { let state: Session; let active: Bool }
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 12) {
-                Spacer()
+            ScrollView {
+              VStack(spacing: 12) {
                 MobilePetScreen(model:model,controlsVisible:$controlsVisible)
                 Button {toolboxVisible=true} label:{
                     Label("Инструменты",systemImage:"wrench.and.screwdriver")
@@ -19,15 +27,30 @@ import ActivityKit
                         .frame(maxWidth:.infinity,minHeight:44)
                         .background(.white.opacity(0.10),in:Capsule())
                 }.buttonStyle(.plain)
+                Button {playgroundVisible=true} label:{
+                    Label("Игры с питомцем",systemImage:"gamecontroller").frame(maxWidth:.infinity,minHeight:44)
+                }.buttonStyle(.bordered)
+                HStack(spacing:8) {
+                    Button {cameraVisible=true} label:{Label("Камера",systemImage:"camera").frame(maxWidth:.infinity,minHeight:44)}
+                    Button {settingsVisible=true} label:{Label("Настройки",systemImage:"gearshape").frame(maxWidth:.infinity,minHeight:44)}
+                }.buttonStyle(.bordered)
+                HStack(spacing:8) {
+                    Button {videoVisible=true} label:{Label("Видео",systemImage:"video").frame(maxWidth:.infinity,minHeight:44)}
+                    Button {photosVisible=true} label:{Label("Фото",systemImage:"photo").frame(maxWidth:.infinity,minHeight:44)}
+                }.buttonStyle(.bordered)
+                HStack(spacing:8) {
+                    Button {calendarVisible=true} label:{Label("Календарь",systemImage:"calendar").frame(maxWidth:.infinity,minHeight:44)}
+                    Button {remindersVisible=true} label:{Label("Напоминания",systemImage:"checklist").frame(maxWidth:.infinity,minHeight:44)}
+                }.buttonStyle(.bordered)
                 if activityUnavailable || !ActivityAuthorizationInfo().areActivitiesEnabled {
                     Text("Таймер работает. Live Activity недоступна на этом устройстве или отключена.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
+              }.padding(20)
             }
-            .padding(20)
+            .contentMargins(.vertical,8,for:.scrollContent)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(red: 0.075, green: 0.08, blue: 0.09))
+            .background(highContrast ? Color.black : Color(red: 0.075, green: 0.08, blue: 0.09))
             .preferredColorScheme(.dark)
             .onOpenURL { url in
                 switch MobileRoute.parse(url,expectedScheme:"macintoshcompanion") {
@@ -36,6 +59,18 @@ import ActivityKit
                 case nil:break
                 }
             }
+            .sheet(isPresented:$calendarVisible){GraphiteCalendarView(demo:false)}
+            .sheet(isPresented:$remindersVisible){GraphiteRemindersView(demo:false)}
+            .sheet(isPresented:$playgroundVisible){
+                NavigationStack {
+                    HappyMacPlayground { mood in PlaygroundSprite(mood:mood) }
+                        .toolbar {ToolbarItem(placement:.cancellationAction){Button("Готово"){playgroundVisible=false}}}
+                }
+            }
+            .sheet(isPresented:$cameraVisible){StillCameraView()}
+            .sheet(isPresented:$videoVisible){VideoCameraView()}
+            .sheet(isPresented:$photosVisible){SelectedPhotosView()}
+            .sheet(isPresented:$settingsVisible){CompanionSettingsView()}
             .sheet(isPresented:$toolboxVisible) {
                 NavigationStack {
                     EmbeddedToolboxView()

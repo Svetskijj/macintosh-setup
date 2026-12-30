@@ -1,0 +1,3 @@
+# Macintosh Calendar 1.0
+
+Original local Gregorian month grid and event agenda. Run ./Build.sh (macOS 14+ Apple Silicon). The native EventKit authorization is requested only after explicit user action; Apple grants full calendar access, but this Mac interface loads only the selected month and shows the chosen day, with no background scan, saved copy, existing event edits or transmission. The shared iPhone module offers a native new-event editor only after a click. Watch module is read-only. Synthetic leap/DST/overlap tests do not initialize EventKit. No actual permission, event reading or write was tested.

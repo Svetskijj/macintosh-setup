@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #endif
@@ -11,6 +12,20 @@ enum ToolPage:String,CaseIterable,Identifiable {
     var id:String{rawValue}
     var icon:String{switch self{case .calc:return "plus.forwardslash.minus";case .clock:return "timer";case .convert:return "arrow.left.arrow.right";case .notes:return "note.text";case .date:return "calendar"}}
 }
+#if !os(watchOS)
+struct ScratchpadDocument:FileDocument {
+    static var readableContentTypes:[UTType]{[.json]}
+    var text:String
+    init(text:String=""){self.text=text}
+    init(configuration:ReadConfiguration)throws {
+        guard let data=configuration.file.regularFileContents else{throw ScratchpadTransfer.Problem.invalid}
+        text=try ScratchpadTransfer.decode(data)
+    }
+    func fileWrapper(configuration:WriteConfiguration)throws->FileWrapper {
+        FileWrapper(regularFileWithContents:try ScratchpadTransfer.encode(text))
+    }
+}
+#endif
 struct EmbeddedToolboxView:View {
     @State private var page:ToolPage = .calc
     @State private var a="0"
@@ -23,8 +38,17 @@ struct EmbeddedToolboxView:View {
     @State private var conversion=Conversion.kmMi
     @State private var quantity="1"
     @AppStorage("mobileToolboxScratchpadV1") private var note=""
+    #if !os(watchOS)
+    @State private var importShowing=false
+    @State private var exportShowing=false
+    @State private var exportDocument=ScratchpadDocument()
+    @State private var pendingText:String?
+    @State private var previewShowing=false
+    @State private var transferMessage=""
+    #endif
     @State private var date=Date()
     @Environment(\.scenePhase) private var phase
+    init(initialPage:ToolPage = .calc){_page=State(initialValue:initialPage)}
     private var pages:[ToolPage] {
         #if os(watchOS)
         [.calc,.clock,.date]
@@ -104,7 +128,51 @@ struct EmbeddedToolboxView:View {
         VStack(alignment:.leading,spacing:9){
             Text("ЛОКАЛЬНЫЙ БЛОКНОТ").font(.system(.caption,design:.monospaced))
             TextEditor(text:$note).frame(minHeight:180).onChange(of:note){value in if value.count>20000{note=String(value.prefix(20000))}}
+            HStack {
+                Button("Экспорт JSON"){
+                    do{_ = try ScratchpadTransfer.encode(note);exportDocument=ScratchpadDocument(text:note);exportShowing=true}
+                    catch{transferMessage="Текст слишком большой для экспорта."}
+                }
+                Button("Импорт файла"){pendingText=nil;importShowing=true}
+            }
+            if !transferMessage.isEmpty{Text(transferMessage).font(.caption)}
             Text("Только локальные настройки этого приложения. Не Apple Notes, без синхронизации и отдельного шифрования.").font(.caption)
+            Text("Для Apple Notes: скопируйте текст вручную или сохраните файл через системное меню.").font(.caption2)
+        }
+        .fileExporter(isPresented:$exportShowing,document:exportDocument,contentType:.json,defaultFilename:"Macintosh-Note"){
+            result in
+            switch result{case .success:transferMessage="Экспорт завершён. Блокнот не изменён.";case .failure:transferMessage="Экспорт отменён или не удался."}
+            exportDocument=ScratchpadDocument()
+        }
+        .fileImporter(isPresented:$importShowing,allowedContentTypes:[.json,.plainText],allowsMultipleSelection:false){result in
+            do{
+                guard let url=try result.get().first else{throw ScratchpadTransfer.Problem.invalid}
+                let scoped=url.startAccessingSecurityScopedResource()
+                defer{if scoped{url.stopAccessingSecurityScopedResource()}}
+                let metadata=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+                guard metadata.isRegularFile==true,metadata.isSymbolicLink != true,let size=metadata.fileSize,size>=0,size<=ScratchpadTransfer.maxBytes else{throw ScratchpadTransfer.Problem.tooLarge}
+                let file=try FileHandle(forReadingFrom:url);defer{try? file.close()}
+                let data=try file.read(upToCount:ScratchpadTransfer.maxBytes+1) ?? Data()
+                pendingText=try ScratchpadTransfer.decode(data,plain:url.pathExtension.lowercased()=="txt")
+                previewShowing=true
+            }catch{pendingText=nil;transferMessage="Не удалось импортировать. Нужен JSON v1 или UTF-8 TXT, максимум 20 000 символов / 128 КиБ."}
+        }
+        .sheet(isPresented:$previewShowing,onDismiss:{pendingText=nil}){
+            VStack(alignment:.leading,spacing:12){
+                Text("ПРЕДПРОСМОТР ИМПОРТА").font(.system(.headline,design:.monospaced))
+                Text("В блокнот ещё ничего не записано.").font(.caption)
+                ScrollView{Text(pendingText ?? "").frame(maxWidth:.infinity,alignment:.leading).padding(10)}
+                HStack{
+                    Button("Добавить"){
+                        if let incoming=pendingText,let combined=try? ScratchpadTransfer.append(note,incoming){note=combined;transferMessage="Текст добавлен.";previewShowing=false}
+                    }.disabled(pendingText.map{(try? ScratchpadTransfer.append(note,$0))==nil} ?? true)
+                    Button("Заменить"){if let incoming=pendingText{note=incoming;transferMessage="Блокнот заменён по вашему выбору.";previewShowing=false}}
+                    Button("Отмена"){previewShowing=false}
+                }
+            }.padding(16).background(ink).foregroundStyle(paper)
+            #if os(macOS)
+            .frame(width:450,height:360)
+            #endif
         }
     }
     #endif

@@ -43,7 +43,7 @@ import CryptoKit
               let height=properties[kCGImagePropertyPixelHeight] as? Int,
               (1...4096).contains(width),(1...4096).contains(height),width*height<=4_000_000,
               let image=CGImageSourceCreateImageAtIndex(source,0,nil) else{return}
-        let keys=Set(["rest","sleep","lowBattery","celebrate","running","waiting","review","idle","static"])
+        let keys=Set(["rest","sleep","lowBattery","celebrate","running","waiting","review","idle","static","jump","wave","sad","runLeft","runRight"])
         let chosen=manifest.states.filter{keys.contains($0.key)}
         guard chosen["static"] != nil,chosen["rest"] != nil,chosen.values.allSatisfy({seq in
             (1...16).contains(seq.frames.count) && seq.frames.allSatisfy{f in
@@ -52,23 +52,27 @@ import CryptoKit
         }) else{return}
         self.atlas=image; self.poses=chosen
     }
-    func frameCount(_ pose:MobilePetPose)->Int { (poses[pose.atlasKey] ?? poses["static"])?.frames.count ?? 0 }
-    func loop(_ pose:MobilePetPose)->Bool { (poses[pose.atlasKey] ?? poses["static"])?.loop ?? (pose != .happy) }
-    func interval(_ pose:MobilePetPose,index:Int)->Double {
-        if let seq=poses[pose.atlasKey] ?? poses["static"],seq.frames.indices.contains(index) {
-            return max(0.25,Double(seq.frames[index].durationMs)/1000)
+    func frameCount(_ pose:MobilePetPose)->Int {frameCount(key:pose.atlasKey)}
+    func loop(_ pose:MobilePetPose)->Bool {loop(key:pose.atlasKey,fallback:pose != .happy)}
+    func interval(_ pose:MobilePetPose,index:Int)->Double {interval(key:pose.atlasKey,index:index,fallback:pose == .rest || pose == .idle ? 1.4:0.7)}
+    func frame(_ pose:MobilePetPose,index:Int)->CGImage? {frame(key:pose.atlasKey,index:index)}
+    func frameCount(key:String)->Int {(poses[key] ?? poses["static"])?.frames.count ?? 0}
+    func loop(key:String,fallback:Bool=true)->Bool {(poses[key] ?? poses["static"])?.loop ?? fallback}
+    func interval(key:String,index:Int,fallback:Double=0.7)->Double {
+        if let seq=poses[key] ?? poses["static"],seq.frames.indices.contains(index) {
+            return max(0.10,Double(seq.frames[index].durationMs)/1000)
         }
-        return pose == .rest || pose == .idle ? 1.4 : 0.7
+        return fallback
     }
-    func frame(_ pose:MobilePetPose,index:Int)->CGImage? {
-        guard let atlas,let sequence=poses[pose.atlasKey] ?? poses["static"],sequence.frames.indices.contains(index) else{return nil}
+    func frame(key:String,index:Int)->CGImage? {
+        guard let atlas,let sequence=poses[key] ?? poses["static"],sequence.frames.indices.contains(index) else{return nil}
         let f=sequence.frames[index]
         if let cached=cache[f] {return cached}
         guard let crop=atlas.cropping(to:CGRect(x:f.x,y:f.y,width:f.w,height:f.h)) else{return nil}
-        // Retain a small frame cache; never generate or store a copy of user art.
         if cache.count<24 {cache[f]=crop}
         return crop
     }
+
 }
 
 /// Independently authored 16x16 monochrome fallback; does not encode the supplied art.
@@ -115,7 +119,8 @@ struct MobilePetView: View {
     @State private var frame=0
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animate:Bool {visible && phase == .active && !reduceMotion && pose != .sleep && pose != .lowBattery && !controlsVisible}
+    @AppStorage("petMotionEnabled") private var petMotion=true
+    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && pose != .sleep && pose != .lowBattery && !controlsVisible}
     private struct AnimationKey:Hashable { let pose:String; let enabled:Bool }
     var body: some View {
         Button(action:action) {
@@ -172,6 +177,7 @@ struct MobilePetScreen: View {
     @Binding var controlsVisible:Bool
     @State private var mode:MobilePetMode = .automatic
     @State private var petMenu=false
+    @AppStorage("petShowStatusStrip") private var statusStrip=true
     @Environment(\.scenePhase) private var phase
     private var pose:MobilePetPose {
         .choose(active:phase == .active,level:status.batteryLevel,
@@ -180,7 +186,7 @@ struct MobilePetScreen: View {
     }
     var body:some View {
         VStack(spacing:7) {
-            DeviceStatusStrip(model:status)
+            if statusStrip {DeviceStatusStrip(model:status)}
             MobilePetView(pose:pose,controlsVisible:controlsVisible){controlsVisible.toggle()}
             if controlsVisible {
                 TimerView(model:model)

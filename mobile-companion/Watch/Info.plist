@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8</string>
+	<string>0.10</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,11 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>7</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Apple предоставляет полный доступ к календарям. Приложение Watch читает только выбранный месяц по кнопке; не изменяет события.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Apple предоставляет полный доступ к напоминаниям. Приложение Watch показывает выбранные списки и задачи по кнопке, только чтение.</string>
 	<key>WKApplication</key>
 	<true/>
 	<key>WKWatchOnly</key>

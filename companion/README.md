@@ -1,4 +1,4 @@
-# Happy Mac Companion 1.4
+# Happy Mac Companion 1.5
 
 A separate small macOS desktop mascot and companion panel with original fallback pixel artwork, local clock, 5/25/50-minute focus/break timer and explicit navigation to other utilities. The animated visual responses are ordinary interface effects, not a reconstruction of another app's pet or music-beat detection.
 
@@ -13,3 +13,5 @@ Build with macOS 13+ and the Command Line Tools: run `./build.sh` (includes a sy
 - It does not record audio/video, access camera or microphone, read health journals, private notifications, other apps' files, or query network services. The connection/battery indicators use public local system APIs. No autostart, daemon or screen capture permissions.
 
 The self-test uses mock track metadata, a nonexistent app test path, synthetic desktop geometry, drag threshold/clamp and animation visibility policy, and an isolated preference suite. It verifies mascot placement, drag position persistence, default/persisted toggles, pose priority and timing, local timer reaction, Reduce Motion and visibility policy, generic art and System Care locators; no live Music reads, volume changes or actual artwork are needed. The public build's actual menu, dragging, Focus authorization/Trash monitoring, local atlas rendering, reactions, UI placement and animations were not visually verified; synthetic self-test does not prove display or status-item behavior on every Mac. No personal artwork, preferences or diagnostic artifacts are included.
+
+Version 1.5 adds an explicit play/memory mini-game and optional bounded mascot roaming within the visible desktop. No global pointer tracking, network play, persistent game history or access to personal files; animation respects visible-only policy and Reduce Motion.

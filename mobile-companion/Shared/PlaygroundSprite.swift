@@ -1,0 +1,64 @@
+import SwiftUI
+
+/// The playground asks for a real pose; only the app-owned visible artwork is
+/// animated, never a global touch monitor or media/health-derived activity.
+struct PlaygroundSprite:View {
+    let mood:HMPMood
+    @StateObject private var artwork=MobilePetArtwork()
+    @State private var frame=0
+    @State private var visible=false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("petMotionEnabled") private var petMotion=true
+    private var key:String {
+        switch mood {
+        case .idle:return "idle"
+        case .wave:return "wave"
+        case .jump:return "jump"
+        case .sad:return "sad"
+        case .sleep:return "sleep"
+        case .runLeft:return "runLeft"
+        case .runRight:return "runRight"
+        case .waiting:return "waiting"
+        case .eating:return "celebrate"
+        }
+    }
+    private var fallback:MobilePetPose {
+        switch mood {
+        case .sleep:return .sleep
+        case .sad,.waiting:return .waiting
+        case .jump,.wave,.eating:return .happy
+        case .runLeft,.runRight:return .exercise
+        case .idle:return .idle
+        }
+    }
+    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && mood != .sleep}
+    private struct Key:Hashable {let pose:String;let animate:Bool}
+    var body:some View {
+        Group {
+            if let img=artwork.frame(key:key,index:frame) {
+                Image(decorative:img,scale:1).resizable().interpolation(.none).scaledToFit()
+            } else {
+                GenericPixelPet(pose:fallback,blink:animate && frame==1)
+                    .offset(y:animate && frame==1 && fallback == .happy ? -2:0)
+            }
+        }
+        .onAppear{visible=true}
+        .onDisappear{visible=false;frame=0}
+        .task(id:Key(pose:key,animate:animate)) {
+            frame=0
+            guard animate else{return}
+            let supplied=artwork.frameCount(key:key)
+            let count=supplied>0 ? supplied:2
+            guard count>1 else{return}
+            while !Task.isCancelled {
+                let ms=UInt64(artwork.interval(key:key,index:frame)*1_000_000_000)
+                do{try await Task.sleep(nanoseconds:ms)}catch{return}
+                guard !Task.isCancelled else{return}
+                let next=frame+1
+                if next>=count && !artwork.loop(key:key,fallback:mood == .idle || mood == .runLeft || mood == .runRight){return}
+                frame=next%count
+            }
+        }
+    }
+}

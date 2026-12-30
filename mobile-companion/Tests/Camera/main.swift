@@ -1,0 +1,12 @@
+import Foundation
+let gate=CameraPermissionGate()
+precondition(!gate.allowed(1))
+gate.permit(1)
+precondition(gate.allowed(1) && !gate.allowed(2))
+gate.revoke()
+precondition(!gate.allowed(1))
+gate.permit(2)
+precondition(!gate.allowed(1) && gate.allowed(2))
+gate.revoke()
+precondition(!gate.allowed(2))
+print("PASS: synthetic camera generation invalidation, no AVFoundation or hardware")

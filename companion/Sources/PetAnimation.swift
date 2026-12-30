@@ -83,7 +83,7 @@ final class PetAtlas {
 enum PetDragDirection {case left,right,stationary}
 enum PetPosePolicy {
     // Movement > low battery > actual local alert > sleep/Focus > calm rest.
-    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false,breakActive:Bool=false)->String {
+    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false,breakActive:Bool=false,roam:PetDragDirection?=nil)->String {
         if let drag {
             switch drag {case .left:return "draggingLeft";case .right:return "draggingRight";case .stationary:return "dragging"}
         }
@@ -93,6 +93,7 @@ enum PetPosePolicy {
         if training{return "training"}
         if working{return "working"}
         if breakActive{return "rest"}
+        if let roam{switch roam{case .left:return "runLeft";case .right,.stationary:return "runRight"}}
         return musicPlaying ? "musicIdle":"idle"
     }
     static func lookIndex(dx:CGFloat,dy:CGFloat)->Int? {
@@ -110,4 +111,16 @@ enum PetPosePolicy {
 }
 enum TrashTransition {
     static func emptied(previous:Bool?,current:Bool?)->Bool {previous==true && current==false}
+}
+
+enum PetRoamPolicy {
+    static func distance(origin:CGRect,visible:CGRect)->CGFloat {
+        let right=max(0,visible.maxX-origin.maxX-12),left=max(0,origin.minX-visible.minX-12)
+        return right>=left ? min(160,right):-min(160,left)
+    }
+    static func offset(elapsed:CGFloat,distance:CGFloat)->CGFloat {
+        guard elapsed.isFinite,distance.isFinite else{return 0}
+        let t=max(0,min(6,elapsed))
+        return distance*(t<=3 ? t/3:(6-t)/3)
+    }
 }

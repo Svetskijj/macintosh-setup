@@ -4,6 +4,11 @@ import SwiftUI
     @StateObject private var model = TimerModel()
     @State private var controlsVisible=false
     @State private var toolboxVisible=false
+    @State private var settingsVisible=false
+    @State private var playgroundVisible=false
+    @State private var calendarVisible=false
+    @State private var remindersVisible=false
+    @AppStorage("mobileContrast") private var highContrast=false
     var body: some Scene {
         WindowGroup {
             ScrollView {
@@ -11,7 +16,18 @@ import SwiftUI
                     .preferredColorScheme(.dark)
                 Button {toolboxVisible=true} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
                     .accessibilityLabel("Открыть инструменты")
+                Button {settingsVisible=true} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
+                Button {playgroundVisible=true} label:{Label("Игры",systemImage:"gamecontroller").font(.caption2)}
+                Button {calendarVisible=true} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
+                Button {remindersVisible=true} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
             }
+            .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
+            .sheet(isPresented:$calendarVisible){GraphiteCalendarView(demo:false)}
+            .sheet(isPresented:$remindersVisible){GraphiteRemindersView(demo:false)}
+            .sheet(isPresented:$playgroundVisible){
+                HappyMacPlayground { mood in PlaygroundSprite(mood:mood) }
+            }
+            .sheet(isPresented:$settingsVisible){CompanionSettingsView()}
             .onOpenURL { url in
                 switch MobileRoute.parse(url,expectedScheme:"macintoshwatch") {
                 case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()

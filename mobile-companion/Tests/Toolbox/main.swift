@@ -14,3 +14,19 @@ check(timer.finished && timer.remaining(at:61)==0 && !timer.clock.running,"deadl
 timer.toggle(at:70);check(timer.clock.running && timer.remaining(at:71)==59,"restart")
 check(ElapsedClock.format(3661)=="01:01:01","format")
 print("PASS: decimal, malformed input, divide-by-zero, conversion, elapsed pause/resume/reset, timer deadline/restart")
+do {
+    let source="Наша заметка\nFocus 25"
+    let bytes=try ScratchpadTransfer.encode(source)
+    let decoded=try ScratchpadTransfer.decode(bytes)
+    check(decoded==source,"scratchpad JSON round-trip")
+    let plain=try ScratchpadTransfer.decode(Data("text".utf8),plain:true)
+    check(plain=="text","plain UTF-8")
+    let appended=try ScratchpadTransfer.append("old","new")
+    check(appended=="old\nnew","explicit append")
+    check((try? ScratchpadTransfer.decode(Data("{\"schemaVersion\":2,\"text\":\"x\"}".utf8)))==nil,"reject unknown schema")
+    check((try? ScratchpadTransfer.decode(Data(repeating:65,count:ScratchpadTransfer.maxBytes+1),plain:true))==nil,"reject oversized")
+    check((try? ScratchpadTransfer.encode(String(repeating:"x",count:20001)))==nil,"reject text length")
+    check((try? ScratchpadTransfer.append(String(repeating:"x",count:20000),"y"))==nil,"append overflow no truncation")
+    check((try? ScratchpadTransfer.decode(Data([255]),plain:true))==nil,"invalid UTF-8")
+}catch{print("FAIL scratchpad transfer");exit(1)}
+print("PASS: schema 1 JSON / plain UTF-8 roundtrip, append, length/byte limits, unsupported version and malformed encoding rejection")
