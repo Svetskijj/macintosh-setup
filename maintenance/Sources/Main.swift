@@ -88,6 +88,55 @@ enum Tool:CaseIterable {
         }
     }
 }
+struct FolderSummary {
+    var count=0, directories=0, skipped=0, errors=0
+    var bytes:Int64=0
+    var partial=false
+    var text:String {
+        "\(count) файлов · \(directories) папок · "+ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file)+(partial ? " · неполный результат":"")+(skipped+errors>0 ? " · пропущено/ошибок: \(skipped+errors)":"")
+    }
+}
+enum DirectoryAudit {
+    static let keys:Set<URLResourceKey>=[.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.isPackageKey,.fileSizeKey]
+    static func summarize(_ root:URL,maxItems:Int=100_000,maxSeconds:TimeInterval=10)->FolderSummary? {
+        guard root.isFileURL, let facts=try? root.resourceValues(forKeys:keys),facts.isDirectory==true,facts.isSymbolicLink != true else{return nil}
+        var summary=FolderSummary()
+        let deadline=ProcessInfo.processInfo.systemUptime+maxSeconds
+        var visited=0
+        guard let enumerator=FileManager.default.enumerator(at:root,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles,.skipsPackageDescendants],errorHandler:{_,_ in summary.errors+=1;return true}) else{return nil}
+        while let url=enumerator.nextObject() as? URL {
+            if visited>=maxItems || ProcessInfo.processInfo.systemUptime>=deadline {summary.partial=true;break}
+            visited+=1
+            guard let v=try? url.resourceValues(forKeys:keys) else{summary.errors+=1;enumerator.skipDescendants();continue}
+            if v.isSymbolicLink==true || v.isPackage==true {summary.skipped+=1;enumerator.skipDescendants();continue}
+            if v.isDirectory==true {summary.directories+=1}
+            else if v.isRegularFile==true,let size=v.fileSize,size>=0 {
+                summary.count+=1
+                let (total,overflow)=summary.bytes.addingReportingOverflow(Int64(size))
+                if overflow {summary.partial=true;break}
+                summary.bytes=total
+            } else {summary.skipped+=1}
+        }
+        return summary
+    }
+    static func validBundleID(_ id:String)->Bool {
+        guard id.utf8.count<=160,id==id.trimmingCharacters(in:.whitespacesAndNewlines), !id.lowercased().hasPrefix("com.apple.") else{return false}
+        let parts=id.split(separator:".",omittingEmptySubsequences:false)
+        return parts.count>=3 && parts.allSatisfy{!$0.isEmpty && $0.first?.isLetter==true && $0.utf8.allSatisfy{(65...90).contains($0)||(97...122).contains($0)||(48...57).contains($0)||$0==45}}
+    }
+    static func metadataInventory(_ folder:URL)->[String]? {
+        guard let root=try? folder.resourceValues(forKeys:keys),root.isDirectory==true,root.isSymbolicLink != true else{return nil}
+        guard let listed=try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles]) else{return nil}
+        return listed.prefix(5000).compactMap{url in
+            guard url.pathExtension.lowercased()=="app",let v=try? url.resourceValues(forKeys:keys),v.isDirectory==true,v.isSymbolicLink != true,let id=Bundle(url:url)?.bundleIdentifier else{return nil}
+            return url.deletingPathExtension().lastPathComponent+" · "+id
+        }.sorted()
+    }
+    static func exactCandidate(_ folder:URL,id:String)->Bool {
+        guard validBundleID(id),folder.lastPathComponent==id,let v=try? folder.resourceValues(forKeys:keys),v.isDirectory==true,v.isSymbolicLink != true else{return false}
+        return true
+    }
+}
 final class Maintenance:ObservableObject {
     @Published var facts=SystemFacts.sample()
     @Published var message="Ничего не изменено."
@@ -95,6 +144,42 @@ final class Maintenance:ObservableObject {
     @Published var expected=""
     @Published var hashing=false
     @Published var guide:Tool?=nil
+    @Published var auditBusy=false
+    @Published var auditText=""
+    @Published var inventory:[String]=[]
+    @Published var candidateID=""
+    @Published var candidateText=""
+    func chooseFolder(_ title:String)->URL? {
+        let picker=NSOpenPanel()
+        picker.title=title;picker.message="Только выбранная папка. Файлы не изменяются."
+        picker.canChooseFiles=false;picker.canChooseDirectories=true;picker.allowsMultipleSelection=false
+        return picker.runModal() == .OK ? picker.url:nil
+    }
+    func summarizeFolder() {
+        guard !auditBusy,let folder=chooseFolder("Выберите папку для оценки размера") else{return}
+        auditBusy=true;auditText="Оценка…"
+        DispatchQueue.global(qos:.utility).async {
+            let result=DirectoryAudit.summarize(folder)
+            DispatchQueue.main.async{self.auditBusy=false;self.auditText=result?.text ?? "Папка недоступна или является ссылкой."}
+        }
+    }
+    func listApps() {
+        guard !auditBusy,let folder=chooseFolder("Выберите папку с приложениями") else{return}
+        auditBusy=true;inventory=[];auditText="Чтение метаданных…"
+        DispatchQueue.global(qos:.utility).async {
+            let result=DirectoryAudit.metadataInventory(folder)
+            DispatchQueue.main.async{self.auditBusy=false;self.inventory=result ?? [];self.auditText=result.map{"Найдено пакетов: \($0.count) (до первых 5000 элементов)"} ?? "Папка недоступна."}
+        }
+    }
+    func checkCandidate() {
+        let id=candidateID
+        guard DirectoryAudit.validBundleID(id) else{candidateText="Введите точный сторонний bundle ID (например org.example.app), не Apple.";return}
+        guard let folder=chooseFolder("Выберите предполагаемую папку с точным bundle ID") else{return}
+        guard DirectoryAudit.exactCandidate(folder,id:id) else{candidateText="Имя папки не совпадает с ID, папка недоступна или является ссылкой.";return}
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier:id) != nil {candidateText="Приложение зарегистрировано в системе. Не считать остатком.";return}
+        candidateText="Система не нашла зарегистрированное приложение с этим ID. Это только кандидат на ручную проверку, не доказательство ненужности. Ничего не удаляется."
+    }
+
     func refresh(){facts=SystemFacts.sample();message="Обновлены только системные показатели."}
     func open(_ tool:Tool){
         guide=tool
@@ -226,7 +311,24 @@ struct MaintenanceView:View {
                         }
                         Text("Локальная целостность, не подлинность файла.").font(.caption).foregroundStyle(ash)
                     }
-                    Card(title:"04 / План обслуживания"){
+                    Card(title:"04 / Анализ папок и приложений"){
+                        HStack{
+                            Button("Размер выбранной папки"){model.summarizeFolder()}.disabled(model.auditBusy)
+                            Button("Приложения в папке"){model.listApps()}.disabled(model.auditBusy)
+                        }
+                        if !model.auditText.isEmpty {Text(model.auditText).font(.caption).foregroundStyle(ash)}
+                        if !model.inventory.isEmpty {
+                            ScrollView{VStack(alignment:.leading,spacing:4){ForEach(Array(model.inventory.enumerated()),id:\.offset){_,entry in Text(entry).font(.system(size:10,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}}}.frame(maxHeight:150)
+                        }
+                        Text("Логические размеры обычных файлов, до 100 000 элементов или 10 секунд; без скрытых элементов, пакетов и перехода по ссылкам. Не оценка освобождаемого места.").font(.caption).foregroundStyle(ash)
+                        Divider()
+                        Text("Проверка возможного остатка").font(.system(size:12,weight:.semibold,design:.monospaced))
+                        TextField("Точный сторонний bundle ID",text:$model.candidateID)
+                        Button("Проверить выбранную папку"){model.checkCandidate()}
+                        if !model.candidateText.isEmpty{Text(model.candidateText).font(.caption).foregroundStyle(ash)}
+                        Text("Не выполняется глобальный поиск остатков или очистка. Проверка только вручную выбранной папки и регистрации приложения.").font(.caption).foregroundStyle(ash)
+                    }
+                    Card(title:"05 / План обслуживания"){
                         DisclosureGroup("Открыть план",isExpanded:$showPlan){
                         VStack(alignment:.leading,spacing:8){Text("1. Убедитесь, что резервная копия свежая.\n2. Проверьте обновления без автоматической установки.\n3. Оцените свободное место и нагрузку.\n4. При ошибках диска изучите сообщение и руководство Apple, затем вручную решите, запускать ли Первую помощь.").font(.system(size:12)).lineSpacing(5).fixedSize(horizontal:false,vertical:true)
                         Text("Без автоочистки, ремонта и перезапуска.").font(.caption).foregroundStyle(ash)
@@ -256,7 +358,36 @@ func selfTest()->Bool {
     print("PASS: safe system metadata, uptime formatting, known SHA-256 vector, expected checksum validation, seven fixed native UI targets; no live file selection or system maintenance initiated.")
     return true
 }
-if CommandLine.arguments.contains("--self-test"){exit(selfTest() ? 0 : 1)}
+func auditTest()->Bool {
+    let dir=FileManager.default.temporaryDirectory.appendingPathComponent("maintenance-test-"+UUID().uuidString)
+    do{
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false);defer{try? FileManager.default.removeItem(at:dir)}
+        let candidate=dir.appendingPathComponent("org.example.app")
+        try FileManager.default.createDirectory(at:candidate,withIntermediateDirectories:false)
+        try Data([1,2,3]).write(to:candidate.appendingPathComponent("test"))
+        try Data([1,2]).write(to:candidate.appendingPathComponent(".hidden"))
+        try FileManager.default.createSymbolicLink(at:candidate.appendingPathComponent("link"),withDestinationURL:candidate.appendingPathComponent("test"))
+        guard let result=DirectoryAudit.summarize(candidate),result.count==1,result.bytes==3,result.skipped==1,
+            DirectoryAudit.summarize(candidate,maxItems:0)?.partial==true,
+            DirectoryAudit.exactCandidate(candidate,id:"org.example.app"),!DirectoryAudit.exactCandidate(candidate,id:"org.example.other"),
+            !DirectoryAudit.validBundleID("com.apple.finder"),!DirectoryAudit.validBundleID("../secret"),DirectoryAudit.validBundleID("org.example.app"),
+            DirectoryAudit.metadataInventory(candidate)==[] else{return false}
+    }catch{return false}
+    print("PASS: synthetic selected folder, bounded metadata-only bytes, hidden/symlink exclusion, exact candidate validation, inventory; no personal scan.")
+    return true
+}
+if CommandLine.arguments.contains("--self-test"){exit(selfTest() && auditTest() ? 0 : 1)}
+if CommandLine.arguments.contains("--preview-test"){
+    _=NSApplication.shared;NSApp.setActivationPolicy(.prohibited)
+    let model=Maintenance();model.auditText="Синтетический результат";model.inventory=["Пример · org.example.app"];model.candidateText="Только кандидат, ничего не удалено"
+    let host=NSHostingController(rootView:MaintenanceView(model:model));host.sizingOptions=[]
+    let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:690,height:780),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    panel.isReleasedWhenClosed=false;panel.contentViewController=host;panel.setContentSize(NSSize(width:690,height:780));host.view.layoutSubtreeIfNeeded()
+    guard let rep=host.view.bitmapImageRepForCachingDisplay(in:host.view.bounds),!panel.isVisible else{exit(1)}
+    host.view.cacheDisplay(in:host.view.bounds,to:rep);panel.close()
+    print("PASS: actual hidden SwiftUI dashboard render with synthetic analysis results.")
+    exit(0)
+}
 final class Delegate:NSObject,NSApplicationDelegate {
     var window:NSWindow?
     func applicationDidFinishLaunching(_ note:Notification){

@@ -48,3 +48,10 @@ expect(MobilePetPose.choose(active:true,level:0.1,charging:false,noNetwork:false
 s.select(.breakTime);s.toggle(at:t)
 expect(MobilePetPose.choose(active:true,level:0.8,charging:false,noNetwork:false,session:s,mode:.work) == .rest,"actual break overrides manual mode")
 print("PASS: timer and local/explicit mascot pose checks")
+
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://timer")!,expectedScheme:"macintoshcompanion") == .timer,"timer route")
+expect(MobileRoute.parse(URL(string:"macintoshwatch://toolbox")!,expectedScheme:"macintoshwatch") == .toolbox,"watch toolbox route")
+expect(MobileRoute.parse(URL(string:"https://toolbox")!,expectedScheme:"macintoshcompanion")==nil,"external URL rejected")
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://toolbox?data=anything")!,expectedScheme:"macintoshcompanion")==nil,"payload rejected")
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://unknown")!,expectedScheme:"macintoshcompanion")==nil,"unknown route rejected")
+print("PASS: strict local route allowlist")

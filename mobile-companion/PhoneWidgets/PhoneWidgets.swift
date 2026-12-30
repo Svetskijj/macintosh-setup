@@ -3,6 +3,7 @@ import WidgetKit
 import ActivityKit
 
 private let launchURL = URL(string: "macintoshcompanion://timer")!
+private let toolsURL = URL(string: "macintoshcompanion://toolbox")!
 
 struct Countdown: View {
     let state: SessionActivity.ContentState
@@ -90,30 +91,107 @@ struct MacintoshLive: Widget {
     }
 }
 
+// Calendar and clock snapshots are real system dates, not a continuous clock.
+// WidgetKit chooses scheduling; label the snapshot time rather than promise per-minute refresh.
 struct LauncherEntry: TimelineEntry { let date: Date }
 struct LauncherProvider: TimelineProvider {
     func placeholder(in context: Context) -> LauncherEntry { LauncherEntry(date: .now) }
     func getSnapshot(in context: Context, completion: @escaping (LauncherEntry) -> Void) { completion(placeholder(in: context)) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<LauncherEntry>) -> Void) {
-        completion(Timeline(entries: [placeholder(in: context)], policy: .never))
+        let now=Date()
+        let cal=Calendar.autoupdatingCurrent
+        let minute=cal.dateInterval(of:.minute,for:now)?.start ?? now
+        let next=cal.date(byAdding:.minute,value:15-(cal.component(.minute,from:minute)%15),to:minute) ?? now.addingTimeInterval(900)
+        let dates=[now]+(0..<16).compactMap{cal.date(byAdding:.minute,value:15*$0,to:next)}
+        completion(Timeline(entries:dates.map{LauncherEntry(date:$0)},policy:.after(next.addingTimeInterval(16*900))))
     }
 }
-struct PhoneLauncher: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "MacintoshTimerLauncher", provider: LauncherProvider()) { _ in
+struct RetroDatePanel:View {
+    let date:Date
+    let calendar:Bool
+    let compact:Bool
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack(spacing:4) {
+                Image(systemName:"calendar")
+                Text(date,format:.dateTime.weekday(.abbreviated).month(.abbreviated)).lineLimit(1)
+            }.font(.system(.caption2,design:.monospaced)).foregroundStyle(.secondary)
+            Text(date,format:.dateTime.day()).font(.system(size:compact ? 27:36,weight:.bold,design:.monospaced)).monospacedDigit()
+            if calendar {
+                let cal=Calendar.autoupdatingCurrent
+                let base=cal.dateInterval(of:.weekOfYear,for:date)?.start ?? cal.startOfDay(for:date)
+                HStack(spacing:3) {
+                    ForEach(0..<7,id:\.self) { i in
+                        if let day=cal.date(byAdding:.day,value:i,to:base) {
+                            let today=cal.isDate(day,inSameDayAs:date)
+                            Text(day,format:.dateTime.day()).font(.system(size:9,weight:today ? .bold:.regular,design:.monospaced))
+                                .frame(maxWidth:.infinity,minHeight:15)
+                                .foregroundStyle(today ? .black:.white)
+                                .background(today ? .white:Color.white.opacity(0.10))
+                                .accessibilityLabel(day.formatted(date:.complete,time:.omitted)+(today ? ", сегодня":""))
+                        }
+                    }
+                }
+            }
+            HStack(spacing:3) {
+                Image(systemName:"clock")
+                Text(date,style:.time).monospacedDigit()
+            }.font(.system(.caption,design:.monospaced))
+            Text("Снимок времени").font(.system(size:8,design:.monospaced)).foregroundStyle(.secondary)
+        }.accessibilityElement(children:.combine)
+    }
+}
+struct PhoneLauncherView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry:LauncherEntry
+    var body:some View {
+        if family == .systemMedium {
+            HStack(spacing:12) {
+                StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
+                VStack(alignment:.leading,spacing:5) {
+                    RetroDatePanel(date:entry.date,calendar:true,compact:true)
+                    Link(destination:launchURL) {
+                        Label("Таймер",systemImage:"timer").font(.system(.caption,design:.monospaced))
+                    }.accessibilityLabel("Открыть управление таймером")
+                    Link(destination:toolsURL) {
+                        Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.system(.caption2,design:.monospaced))
+                    }.accessibilityLabel("Открыть инструменты")
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+        } else {
             VStack(spacing:4) {
                 StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
                 Image(systemName:"timer").font(.caption2).foregroundStyle(.secondary)
             }
-            .widgetURL(launchURL)
             .accessibilityLabel("Открыть Macintosh Timer")
-            .containerBackground(.black, for: .widget)
+        }
+    }
+}
+struct PhoneLauncher: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "MacintoshTimerLauncher", provider: LauncherProvider()) { entry in
+            PhoneLauncherView(entry:entry)
+                .widgetURL(launchURL)
+                .containerBackground(.black, for: .widget)
         }
         .configurationDisplayName("Macintosh Timer")
-        .description("Быстро открыть собственный таймер.")
-        .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular])
+        .description("Питомец и быстрый переход к собственному таймеру. Средний виджет также показывает дату и снимок времени.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    }
+}
+struct RetroCalendarWidget: Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshRetroCalendar",provider:LauncherProvider()) { entry in
+            RetroDatePanel(date:entry.date,calendar:true,compact:false)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+                .widgetURL(launchURL)
+                .containerBackground(.black,for:.widget)
+        }
+        .configurationDisplayName("Macintosh Calendar")
+        .description("Дата, неделя и снимок системного времени. Без личных событий и допуска к календарю.")
+        .supportedFamilies([.systemSmall,.systemMedium])
     }
 }
 @main struct PhoneWidgetBundle: WidgetBundle {
-    var body: some Widget { MacintoshLive(); PhoneLauncher() }
+    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget() }
 }

@@ -354,6 +354,199 @@ struct HealthDisclosure<Content:View>:View {
         #endif
     }
 }
+struct MetricIntervals {
+    static func unionSeconds(_ ranges:[DateInterval], in bounds:DateInterval)->Double {
+        let sorted=ranges.compactMap { r -> DateInterval? in
+            let a=max(r.start,bounds.start),b=min(r.end,bounds.end)
+            return a<b ? DateInterval(start:a,end:b):nil
+        }.sorted{$0.start<$1.start}
+        var total=0.0;var active:DateInterval?
+        for r in sorted {
+            if let a=active {
+                if r.start<=a.end {active=DateInterval(start:a.start,end:max(a.end,r.end))}
+                else {total+=a.duration;active=r}
+            }else{active=r}
+        }
+        return total+(active?.duration ?? 0)
+    }
+}
+#if os(iOS) || os(watchOS)
+import HealthKit
+// Read-only, requested per metric, no persisted or exported values.
+enum PhysicalMetric:String,CaseIterable,Identifiable {
+    case steps,distance,energy,exercise,workouts,sleep,pulse,restingPulse,hrv,respiration,oxygen,vo2,speed,weight,temperature
+    var id:String{rawValue}
+    var title:String {
+        switch self {
+        case .steps:return "Шаги";case .distance:return "Ходьба и бег";case .energy:return "Активная энергия"
+        case .exercise:return "Упражнения";case .pulse:return "Пульс";case .restingPulse:return "Пульс в покое"
+        case .hrv:return "Вариабельность пульса";case .respiration:return "Частота дыхания";case .sleep:return "Сон";case .workouts:return "Тренировки";case .oxygen:return "Кислород в крови";case .vo2:return "Кардиовыносливость (VO₂ max)";case .speed:return "Скорость ходьбы";case .weight:return "Масса тела";case .temperature:return "Температура тела"
+        }
+    }
+    var context:String {
+        switch self {case .pulse,.restingPulse,.hrv,.respiration,.oxygen,.speed,.temperature:return "Последняя запись за 7 дней";case .weight,.vo2:return "Последняя запись за 30 дней";case .sleep:return "Сон за последние 24 часа";default:return "Сегодня"}
+    }
+    var quantity:HKQuantityTypeIdentifier? {
+        switch self {case .steps:return .stepCount;case .distance:return .distanceWalkingRunning;case .energy:return .activeEnergyBurned;case .exercise:return .appleExerciseTime;case .pulse:return .heartRate;case .restingPulse:return .restingHeartRate;case .hrv:return .heartRateVariabilitySDNN;case .respiration:return .respiratoryRate;case .oxygen:return .oxygenSaturation;case .vo2:return .vo2Max;case .speed:return .walkingSpeed;case .weight:return .bodyMass;case .temperature:return .bodyTemperature;default:return nil}
+    }
+    var sampleType:HKSampleType? {
+        if let q=quantity{return HKObjectType.quantityType(forIdentifier:q)}
+        if self == .sleep{return HKObjectType.categoryType(forIdentifier:.sleepAnalysis)}
+        return HKObjectType.workoutType()
+    }
+    var isTotal:Bool{[.steps,.distance,.energy,.exercise].contains(self)}
+    var unit:HKUnit {
+        switch self {case .steps:return .count();case .distance:return .meterUnit(with:.kilo);case .energy:return .kilocalorie();case .exercise:return .minute();case .hrv:return .secondUnit(with:.milli);case .oxygen:return .percent();case .vo2:return HKUnit(from:"mL/kg/min");case .speed:return .meter().unitDivided(by:.second());case .weight:return .gramUnit(with:.kilo);case .temperature:return .degreeCelsius();default:return .count().unitDivided(by:.minute())}
+    }
+    var suffix:String {
+        switch self {case .steps:return "";case .distance:return "км";case .energy:return "ккал";case .exercise:return "мин";case .hrv:return "мс";case .respiration:return "вд/мин";case .oxygen:return "%";case .vo2:return "мл/кг/мин";case .speed:return "м/с";case .weight:return "кг";case .temperature:return "°C";default:return "уд/мин"}
+    }
+    func format(_ value:Double)->String {
+        let n=String(format:([.distance,.hrv,.respiration,.vo2,.speed,.weight,.temperature,.oxygen].contains(self)) ? "%.1f":"%.0f", self == .oxygen ? value*100:value)
+        return suffix.isEmpty ? n:n+" "+suffix
+    }
+}
+struct PhysicalReading {let value:String;let sampleDate:Date?}
+@MainActor final class PhysicalMetricsModel:ObservableObject {
+    @Published var readings:[PhysicalMetric:PhysicalReading]=[:]
+    @Published var status:[PhysicalMetric:String]=[:]
+    @Published var inProgress:PhysicalMetric?
+    private var generation=UUID()
+    private var store:HKHealthStore?
+    func clear() {generation=UUID();readings.removeAll();status.removeAll();inProgress=nil}
+    func refresh(_ metric:PhysicalMetric) async {
+        guard inProgress==nil else{return}
+        guard HKHealthStore.isHealthDataAvailable(),let type=metric.sampleType else{status[metric]="Недоступно на устройстве";return}
+        let token=UUID();generation=token;inProgress=metric;readings[metric]=nil;status[metric]="Считывание…"
+        defer{if generation==token{inProgress=nil}}
+        let hk=store ?? HKHealthStore();store=hk
+        do {
+            try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))
+            guard generation==token else{return}
+            let reading=try await Self.get(metric,type,store:hk)
+            guard generation==token else{return}
+            readings[metric]=reading
+            status[metric]=reading==nil ? "Нет доступных записей или разрешения":"Из Apple Health"
+        }catch{
+            guard generation==token else{return}
+            status[metric]="Не удалось получить данные. Проверь доступ в Здоровье."
+        }
+    }
+    static func get(_ metric:PhysicalMetric,_ type:HKSampleType,store:HKHealthStore,now:Date=Date())async throws->PhysicalReading? {
+        let today=Calendar.current.startOfDay(for:now)
+        let start=metric.isTotal || metric == .workouts ? today : (metric == .sleep ? now.addingTimeInterval(-86400):now.addingTimeInterval(-([PhysicalMetric.weight,.vo2].contains(metric) ? 30:7)*86400))
+        let predicate=HKQuery.predicateForSamples(withStart:start,end:now,options:metric == .sleep ? []:.strictStartDate)
+        if metric.isTotal,let qt=type as? HKQuantityType {
+            let d=HKStatisticsQueryDescriptor(predicate:.quantitySample(type:qt,predicate:predicate),options:.cumulativeSum)
+            let sum=try await d.result(for:store)?.sumQuantity()?.doubleValue(for:metric.unit)
+            guard let sum,sum.isFinite,sum>=0 else{return nil}
+            return PhysicalReading(value:metric.format(sum),sampleDate:nil)
+        }
+        if let qt=type as? HKQuantityType {
+            let d=HKSampleQueryDescriptor(predicates:[.quantitySample(type:qt,predicate:predicate)],sortDescriptors:[SortDescriptor(\HKQuantitySample.endDate,order:.reverse)],limit:1)
+            guard let row=try await d.result(for:store).first else{return nil}
+            let n=row.quantity.doubleValue(for:metric.unit);guard n.isFinite,n>=0 else{return nil}
+            return PhysicalReading(value:metric.format(n),sampleDate:row.endDate)
+        }
+        if metric == .sleep,let ct=type as? HKCategoryType {
+            let d=HKSampleQueryDescriptor(predicates:[.categorySample(type:ct,predicate:predicate)],sortDescriptors:[SortDescriptor(\HKCategorySample.startDate)],limit:1001)
+            let rows=try await d.result(for:store);guard rows.count<=1000 else{return nil}
+            let asleep=Set([HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,HKCategoryValueSleepAnalysis.asleepCore.rawValue,HKCategoryValueSleepAnalysis.asleepDeep.rawValue,HKCategoryValueSleepAnalysis.asleepREM.rawValue])
+            let ranges=rows.filter{asleep.contains($0.value) && $0.startDate<$0.endDate}.map{DateInterval(start:$0.startDate,end:$0.endDate)}
+            guard !ranges.isEmpty else{return nil}
+            let seconds=MetricIntervals.unionSeconds(ranges,in:DateInterval(start:start,end:now))
+            guard seconds>0 else{return nil}
+            let minutes=Int(seconds/60)
+            return PhysicalReading(value:"\(minutes/60) ч \(minutes%60) мин",sampleDate:nil)
+        }
+        if metric == .workouts {
+            let d=HKSampleQueryDescriptor(predicates:[.workout(predicate)],sortDescriptors:[SortDescriptor(\HKWorkout.startDate)],limit:1001)
+            let rows=try await d.result(for:store);guard !rows.isEmpty,rows.count<=1000 else{return nil}
+            return PhysicalReading(value:"\(rows.count) записей",sampleDate:nil)
+        }
+        return nil
+    }
+}
+struct PhysicalMetricsView:View {
+    @StateObject private var model=PhysicalMetricsModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var expanded=false
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text("Только чтение выбранных показателей. Запрос по кнопке; данные не сохраняются. Набор записей зависит от устройства и источника.").font(.caption)
+            HealthDisclosure("Показатели Apple Health",isExpanded:$expanded){
+                VStack(alignment:.leading,spacing:8) {
+                    ForEach(PhysicalMetric.allCases){m in
+                        VStack(alignment:.leading,spacing:4){
+                            HStack{Text(m.title).font(.system(.caption,design:.monospaced)).bold();Spacer(minLength:2)}
+                            Text(m.context).font(.caption2)
+                            if let r=model.readings[m]{Text(r.value).font(.system(.title3,design:.monospaced)).bold();if let d=r.sampleDate{Text(d.formatted(date:.abbreviated,time:.shortened)).font(.caption2)}}
+                            if let s=model.status[m]{Text(s).font(.caption2)}
+                            Button{Task{await model.refresh(m)}}label:{Label(model.readings[m]==nil ? "Показать":"Обновить",systemImage:"arrow.clockwise")}.buttonStyle(.bordered).disabled(model.inProgress != nil).accessibilityLabel("Показать: "+m.title)
+                        }.padding(6).frame(maxWidth:.infinity,alignment:.leading).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
+                    }
+                    Button("Скрыть и забыть показания"){model.clear();expanded=false}.buttonStyle(.bordered)
+                    Text("Отсутствие записей не означает норму или отказ доступа. Показания отражают записи, а не измерения в реальном времени.").font(.caption2)
+                }.padding(.top,5)
+            }
+        }
+        .onChange(of:scenePhase){_,phase in if phase == .background{model.clear()}}
+        .privacySensitive()
+        .onChange(of:expanded){_,value in if !value{model.clear()}}
+        .onDisappear{model.clear()}
+    }
+}
+#endif
+
+// The only HealthKit write is one manually chosen existing mood check-in.
+// This pure mapping is also tested on macOS, without HealthKit or user records.
+enum MoodExportMapping {
+    static func valence(_ score:Int)->Double? {
+        guard (0...4).contains(score) else{return nil}
+        return (Double(score)-2.0)/2.0
+    }
+    static func syncIdentifier(_ id:UUID)->String{"macintosh-health-mood-"+id.uuidString.lowercased()}
+}
+#if os(iOS) || os(watchOS)
+@available(iOS 18.0,watchOS 11.0,*)
+struct MoodExportButton:View {
+    let entry:CheckIn
+    @State private var confirmation=false
+    @State private var busy=false
+    @State private var sent=false
+    @State private var status=""
+    var body:some View {
+        VStack(alignment:.leading,spacing:4){
+            Button{confirmation=true}label:{Label(sent ? "Отправлено":"В Apple Health",systemImage:sent ? "checkmark":"arrow.up.right.square")}
+                .buttonStyle(.bordered).disabled(busy || sent)
+            if !status.isEmpty{Text(status).font(.caption2)}
+        }.alert("Сохранить отметку настроения?",isPresented:$confirmation){
+            Button("Отмена",role:.cancel){}
+            Button("В Apple Health"){Task{await send()}}
+        }message:{
+            Text(moodNames[entry.mood]+" · "+entry.time.formatted(date:.abbreviated,time:.shortened)+". Будут отправлены только время и оценка настроения, без заметок, остальных шкал и показателей. Запись настроения по шкале −1…+1: "+String(format:"%.1f",MoodExportMapping.valence(entry.mood) ?? 0))
+        }
+    }
+    @MainActor private func send()async {
+        guard !busy,!sent,let valence=MoodExportMapping.valence(entry.mood),entry.time<=Date() else{return}
+        guard HKHealthStore.isHealthDataAvailable() else{status="Apple Health недоступно";return}
+        busy=true;status="";defer{busy=false}
+        let store=HKHealthStore();let type=HKObjectType.stateOfMindType()
+        do {
+            // Exactly one write type; no reads, no sensor copies, no background sync.
+            try await store.requestAuthorization(toShare:[type],read:[])
+            guard store.authorizationStatus(for:type) == .sharingAuthorized else{status="Нет разрешения на запись настроения";return}
+            // Apple-documented sync keys give idempotence for repeated manual export
+            // of the same stable check-in from this app source. Version never increases.
+            let metadata:[String:Any]=[HKMetadataKeySyncIdentifier:MoodExportMapping.syncIdentifier(entry.id),HKMetadataKeySyncVersion:NSNumber(value:1),HKMetadataKeyWasUserEntered:true]
+            let sample=HKStateOfMind(date:entry.time,kind:.momentaryEmotion,valence:valence,labels:[],associations:[],metadata:metadata)
+            try await store.save(sample)
+            sent=true;status="Отметка отправлена в Apple Health"
+        }catch{status="Не удалось отправить. Проверь доступ к Apple Health."}
+    }
+}
+#endif
+
 struct MainView:View {
     @ObservedObject var store:JournalStore
     @State private var mood:Int?=nil
@@ -422,7 +615,14 @@ struct MainView:View {
                         }.font(.caption)
                     }
                 }
-                RetroPanel(title:"02 / ИСТОРИЯ"){
+                RetroPanel(title:"02 / ПОКАЗАТЕЛИ"){
+                    #if os(iOS) || os(watchOS)
+                    if hidden{Text("Личные данные скрыты").font(.caption)}else{PhysicalMetricsView()}
+                    #else
+                    Text("Apple Health доступно на поддерживаемых iPhone и Watch. Здесь только личный локальный журнал.").font(.caption)
+                    #endif
+                }
+                RetroPanel(title:"03 / ИСТОРИЯ"){
                     VStack(alignment:.leading,spacing:9){
                         if hidden{Text("Личные данные скрыты").font(.caption)}
                         else{
@@ -441,6 +641,12 @@ struct MainView:View {
                                             if !metrics.isEmpty{Text(metrics.joined(separator:" · ")).font(.caption)}
                                             if !entry.symptoms.isEmpty{Text(entry.symptoms.joined(separator:", ")).font(.caption)}
                                             if !entry.note.isEmpty{Text(entry.note).font(.caption)}
+                                            #if os(iOS) || os(watchOS)
+                                            if !store.demo{
+                                                if #available(iOS 18.0,watchOS 11.0,*){MoodExportButton(entry:entry)}
+                                                else{Text("Запись в Apple Health требует iOS 18 / watchOS 11").font(.caption2)}
+                                            }
+                                            #endif
                                         }.padding(6).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
                                     }
                                     if store.journal.checkIns.count>historyLimit {
@@ -458,7 +664,7 @@ struct MainView:View {
                 }
                 if let error=store.error{Text(error).font(.caption).foregroundStyle(GraphiteTheme.ink)}
                 if !status.isEmpty{Text(status).font(.caption)}
-                Text("Личные наблюдения, не диагноз и не медицинский совет. Нет автоматических оценок риска, отправки или синхронизации.").font(.caption)
+                Text("Личные наблюдения, не диагноз и не медицинский совет. Нет автоматических оценок риска, отправки или синхронизации. По отдельному подтверждению можно сохранить выбранную отметку настроения в Apple Health.").font(.caption)
             }.padding(14).foregroundStyle(GraphiteTheme.ink)
         }
         .background(GraphiteTheme.canvas.ignoresSafeArea())
@@ -524,6 +730,19 @@ struct MacintoshHealthApp:App{
     }
     #if os(macOS)
     static func runTests(){
+        precondition((0...4).compactMap{MoodExportMapping.valence($0)} == [-1,-0.5,0,0.5,1])
+        precondition(MoodExportMapping.valence(-1)==nil && MoodExportMapping.valence(5)==nil)
+        let testID=UUID(uuidString:"11111111-2222-3333-4444-555555555555")!
+        precondition(MoodExportMapping.syncIdentifier(testID)==MoodExportMapping.syncIdentifier(testID))
+        precondition(MoodExportMapping.syncIdentifier(testID) != MoodExportMapping.syncIdentifier(UUID()))
+        print("PASS: five-level mood mapping and stable export identity (synthetic only)")
+
+        let sampleEpoch=Date(timeIntervalSince1970:0)
+        func interval(_ a:Double,_ b:Double)->DateInterval {DateInterval(start:sampleEpoch.addingTimeInterval(a),end:sampleEpoch.addingTimeInterval(b))}
+        precondition(MetricIntervals.unionSeconds([interval(-10,30),interval(20,50),interval(50,60),interval(80,120),interval(200,300)],in:interval(0,100))==80)
+        precondition(MetricIntervals.unionSeconds([],in:interval(0,100))==0)
+        print("PASS: sleep interval clipping and overlap deduplication (synthetic only)")
+
         var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(secondsFromGMT:0)!
         let now=Date(timeIntervalSince1970:1_800_000_000)
         let start=cal.startOfDay(for:now)

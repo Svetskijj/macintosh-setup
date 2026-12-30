@@ -1,0 +1,59 @@
+import Foundation
+enum Arithmetic:String,CaseIterable,Identifiable {
+    case add="+",subtract="−",multiply="×",divide="÷"
+    var id:String{rawValue}
+    func evaluate(_ a:String,_ b:String)->String? {
+        let locale=Locale(identifier:"en_US_POSIX")
+        func decimal(_ s:String)->Decimal? {
+            let input=s.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
+            guard input.count<=40,input.range(of:"^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)$",options:.regularExpression) != nil else{return nil}
+            return Decimal(string:input,locale:locale)
+        }
+        guard var x=decimal(a),var y=decimal(b) else{return nil}
+        var result=Decimal()
+        let status:Decimal.CalculationError
+        switch self{case .add:status=NSDecimalAdd(&result,&x,&y,.plain)
+        case .subtract:status=NSDecimalSubtract(&result,&x,&y,.plain)
+        case .multiply:status=NSDecimalMultiply(&result,&x,&y,.plain)
+        case .divide:guard y != 0 else{return nil};status=NSDecimalDivide(&result,&x,&y,.plain)}
+        guard status == .noError || status == .lossOfPrecision, !result.isNaN else{return nil}
+        return NSDecimalNumber(decimal:result).stringValue
+    }
+}
+enum Conversion:String,CaseIterable,Identifiable {
+    case kmMi="км → мили",miKm="мили → км",kgLb="кг → фунты",lbKg="фунты → кг",cF="°C → °F",fC="°F → °C",cmIn="см → дюймы",inCm="дюймы → см"
+    var id:String{rawValue}
+    func value(_ x:Double)->Double? {
+        guard x.isFinite else{return nil}
+        let result:Double
+        switch self{case .kmMi:result=x/1.609344;case .miKm:result=x*1.609344;case .kgLb:result=x/0.45359237;case .lbKg:result=x*0.45359237;case .cF:result=x*9/5+32;case .fC:result=(x-32)*5/9;case .cmIn:result=x/2.54;case .inCm:result=x*2.54}
+        return result.isFinite ? result:nil
+    }
+}
+struct ElapsedClock {
+    var accumulated:TimeInterval=0
+    var started:TimeInterval?
+    var running:Bool {started != nil}
+    func elapsed(at now:TimeInterval)->TimeInterval {max(0,accumulated+(started.map{max(0,now-$0)} ?? 0))}
+    mutating func toggle(at now:TimeInterval) {
+        if running {accumulated=elapsed(at:now);started=nil}
+        else {started=now}
+    }
+    mutating func reset(){accumulated=0;started=nil}
+    static func format(_ seconds:TimeInterval)->String {
+        guard seconds.isFinite,seconds>=0,seconds<Double(Int.max/2) else{return "—"}
+        let total=Int(seconds)
+        return String(format:"%02d:%02d:%02d",total/3600,(total/60)%60,total%60)
+    }
+}
+struct Countdown {
+    var duration:TimeInterval=300
+    var clock=ElapsedClock()
+    var finished=false
+    func remaining(at now:TimeInterval)->TimeInterval {max(0,duration-clock.elapsed(at:now))}
+    mutating func update(at now:TimeInterval) {
+        if clock.running && remaining(at:now)<=0 {clock.accumulated=duration;clock.started=nil;finished=true}
+    }
+    mutating func toggle(at now:TimeInterval) {update(at:now);if finished{reset()};clock.toggle(at:now)}
+    mutating func reset(){clock.reset();finished=false}
+}

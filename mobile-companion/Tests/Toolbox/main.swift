@@ -1,0 +1,16 @@
+import Foundation
+func check(_ value:Bool,_ label:String){guard value else{print("FAIL "+label);exit(1)}}
+check(Arithmetic.add.evaluate("0.1","0,2")=="0.3","decimal")
+check(Arithmetic.divide.evaluate("5","0")==nil,"zero")
+check(Arithmetic.multiply.evaluate("3","4")=="12","multiply")
+check(Arithmetic.subtract.evaluate("1abc","2")==nil,"validation")
+check(abs((Conversion.kmMi.value(1.609344) ?? 0)-1)<1e-8,"distance")
+check(Conversion.cF.value(0)==32,"temperature")
+var watch=ElapsedClock();watch.toggle(at:100);watch.toggle(at:112);watch.toggle(at:200)
+check(watch.elapsed(at:203)==15,"elapsed pause")
+watch.reset();check(watch.elapsed(at:999)==0,"reset")
+var timer=Countdown(duration:60);timer.toggle(at:0);timer.update(at:61)
+check(timer.finished && timer.remaining(at:61)==0 && !timer.clock.running,"deadline")
+timer.toggle(at:70);check(timer.clock.running && timer.remaining(at:71)==59,"restart")
+check(ElapsedClock.format(3661)=="01:01:01","format")
+print("PASS: decimal, malformed input, divide-by-zero, conversion, elapsed pause/resume/reset, timer deadline/restart")

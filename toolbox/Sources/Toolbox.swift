@@ -1,0 +1,218 @@
+import SwiftUI
+import Foundation
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
+let ink=Color(red:0.11,green:0.12,blue:0.13)
+let slate=Color(red:0.19,green:0.20,blue:0.21)
+let paper=Color(red:0.89,green:0.90,blue:0.87)
+enum ToolPage:String,CaseIterable,Identifiable {
+    case calc="Счёт",clock="Время",convert="Единицы",notes="Блокнот",date="Дата"
+    var id:String{rawValue}
+    var icon:String{switch self{case .calc:return "plus.forwardslash.minus";case .clock:return "timer";case .convert:return "arrow.left.arrow.right";case .notes:return "note.text";case .date:return "calendar"}}
+}
+#if !os(watchOS)
+struct ScratchpadDocument:FileDocument {
+    static var readableContentTypes:[UTType]{[.json]}
+    var text:String
+    init(text:String=""){self.text=text}
+    init(configuration:ReadConfiguration)throws {
+        guard let data=configuration.file.regularFileContents else{throw ScratchpadTransfer.Problem.invalid}
+        text=try ScratchpadTransfer.decode(data)
+    }
+    func fileWrapper(configuration:WriteConfiguration)throws->FileWrapper {
+        FileWrapper(regularFileWithContents:try ScratchpadTransfer.encode(text))
+    }
+}
+#endif
+struct ToolboxView:View {
+    @State private var page:ToolPage = .calc
+    @State private var a="0"
+    @State private var b="0"
+    @State private var op=Arithmetic.add
+    @State private var result=""
+    @State private var watch=ElapsedClock()
+    @State private var timer=Countdown()
+    @State private var now=ProcessInfo.processInfo.systemUptime
+    @State private var conversion=Conversion.kmMi
+    @State private var quantity="1"
+    @AppStorage("privateScratchpadV1") private var note=""
+    #if !os(watchOS)
+    @State private var importShowing=false
+    @State private var exportShowing=false
+    @State private var exportDocument=ScratchpadDocument()
+    @State private var pendingText:String?
+    @State private var previewShowing=false
+    @State private var transferMessage=""
+    #endif
+    @State private var date=Date()
+    @Environment(\.scenePhase) private var phase
+    init(initialPage:ToolPage = .calc){_page=State(initialValue:initialPage)}
+    private var pages:[ToolPage] {
+        #if os(watchOS)
+        [.calc,.clock,.date]
+        #else
+        ToolPage.allCases
+        #endif
+    }
+    var body:some View {
+        VStack(spacing:8) {
+            HStack{Image(systemName:"desktopcomputer");Text("TOOLBOX").font(.system(.headline,design:.monospaced));Spacer()}
+            Picker("Инструмент",selection:$page){ForEach(pages){p in Text(p.rawValue).tag(p)}}.labelsHidden()
+            #if os(watchOS)
+            .pickerStyle(.wheel)
+            #else
+            .pickerStyle(.segmented)
+            #endif
+            ScrollView{
+                VStack(alignment:.leading,spacing:10){
+                    switch page{
+                    case .calc:calculator
+                    case .clock:clocks
+                    case .convert:
+                        #if !os(watchOS)
+                        conversions
+                        #else
+                        EmptyView()
+                        #endif
+                    case .notes:
+                        #if !os(watchOS)
+                        scratchpad
+                        #else
+                        EmptyView()
+                        #endif
+                    case .date:datePanel
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10).background(slate).overlay(Rectangle().stroke(paper.opacity(0.35),lineWidth:1))
+            }
+        }.padding(10).foregroundStyle(paper).background(ink.ignoresSafeArea()).preferredColorScheme(.dark)
+        .onChange(of:phase){new in if new == .active{tick()}}
+        .task(id:phase == .active && page == .clock){guard phase == .active && page == .clock else{return};while !Task.isCancelled{if watch.running || timer.clock.running{tick()};try? await Task.sleep(nanoseconds:500_000_000)}}
+    }
+    func tick(){let now=ProcessInfo.processInfo.systemUptime;self.now=now;timer.update(at:now)}
+    var calculator:some View {
+        VStack(alignment:.leading,spacing:9){
+            Text("КАЛЬКУЛЯТОР").font(.system(.caption,design:.monospaced))
+            TextField("Число 1",text:$a)
+            Picker("Операция",selection:$op){ForEach(Arithmetic.allCases){value in Text(value.rawValue).tag(value)}}
+            TextField("Число 2",text:$b)
+            HStack{Button("Равно"){result=op.evaluate(a,b) ?? "Ошибка / деление на ноль"};Button("Сброс"){a="0";b="0";result=""}}
+            Text(result.isEmpty ? "—":result).font(.system(.title2,design:.monospaced)).accessibilityLabel("Результат "+result)
+        }
+    }
+    var clocks:some View {
+        VStack(alignment:.leading,spacing:10){
+            Text("СЕКУНДОМЕР").font(.system(.caption,design:.monospaced))
+            Text(ElapsedClock.format(watch.elapsed(at:now))).font(.system(.title2,design:.monospaced)).monospacedDigit()
+            HStack{Button(watch.running ? "Пауза":"Старт"){watch.toggle(at:ProcessInfo.processInfo.systemUptime);tick()};Button("Сброс"){watch.reset()}}
+            Divider()
+            Text("ТАЙМЕР").font(.system(.caption,design:.monospaced))
+            Picker("Минуты",selection:$timer.duration){ForEach([1.0,5,10,15,25,50,60],id:\.self){min in Text("\(Int(min)) мин").tag(min*60)}}.disabled(timer.clock.running || timer.clock.accumulated>0)
+            Text(ElapsedClock.format(ceil(timer.remaining(at:now)))).font(.system(.title2,design:.monospaced)).monospacedDigit()
+            HStack{Button(timer.clock.running ? "Пауза":"Старт"){timer.toggle(at:ProcessInfo.processInfo.systemUptime);tick()};Button("Сброс"){timer.reset()}}
+            if timer.finished{Text("Готово").font(.caption)}
+            Text("Работает в текущем сеансе. Не системный будильник.").font(.caption2)
+        }
+    }
+    #if !os(watchOS)
+    var conversions:some View {
+        VStack(alignment:.leading,spacing:9){
+            Text("КОНВЕРТЕР").font(.system(.caption,design:.monospaced))
+            Picker("Единицы",selection:$conversion){ForEach(Conversion.allCases){value in Text(value.rawValue).tag(value)}}
+            TextField("Значение",text:$quantity)
+            Text(Double(quantity.replacingOccurrences(of:",",with:".")).flatMap{conversion.value($0)}.map{String(format:"%.8g",$0)} ?? "—").font(.system(.title2,design:.monospaced))
+        }
+    }
+    var scratchpad:some View {
+        VStack(alignment:.leading,spacing:9){
+            Text("ЛОКАЛЬНЫЙ БЛОКНОТ").font(.system(.caption,design:.monospaced))
+            TextEditor(text:$note).frame(minHeight:180).onChange(of:note){value in if value.count>20000{note=String(value.prefix(20000))}}
+            HStack {
+                Button("Экспорт JSON"){
+                    do{_ = try ScratchpadTransfer.encode(note);exportDocument=ScratchpadDocument(text:note);exportShowing=true}
+                    catch{transferMessage="Текст слишком большой для экспорта."}
+                }
+                Button("Импорт файла"){pendingText=nil;importShowing=true}
+            }
+            if !transferMessage.isEmpty{Text(transferMessage).font(.caption)}
+            Text("Только локальные настройки этого приложения. Не Apple Notes, без синхронизации и отдельного шифрования.").font(.caption)
+            Text("Для Apple Notes: скопируйте текст вручную или сохраните файл через системное меню.").font(.caption2)
+        }
+        .fileExporter(isPresented:$exportShowing,document:exportDocument,contentType:.json,defaultFilename:"Macintosh-Note"){
+            result in
+            switch result{case .success:transferMessage="Экспорт завершён. Блокнот не изменён.";case .failure:transferMessage="Экспорт отменён или не удался."}
+            exportDocument=ScratchpadDocument()
+        }
+        .fileImporter(isPresented:$importShowing,allowedContentTypes:[.json,.plainText],allowsMultipleSelection:false){result in
+            do{
+                guard let url=try result.get().first else{throw ScratchpadTransfer.Problem.invalid}
+                let scoped=url.startAccessingSecurityScopedResource()
+                defer{if scoped{url.stopAccessingSecurityScopedResource()}}
+                let metadata=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+                guard metadata.isRegularFile==true,metadata.isSymbolicLink != true,let size=metadata.fileSize,size>=0,size<=ScratchpadTransfer.maxBytes else{throw ScratchpadTransfer.Problem.tooLarge}
+                let file=try FileHandle(forReadingFrom:url);defer{try? file.close()}
+                let data=try file.read(upToCount:ScratchpadTransfer.maxBytes+1) ?? Data()
+                pendingText=try ScratchpadTransfer.decode(data,plain:url.pathExtension.lowercased()=="txt")
+                previewShowing=true
+            }catch{pendingText=nil;transferMessage="Не удалось импортировать. Нужен JSON v1 или UTF-8 TXT, максимум 20 000 символов / 128 КиБ."}
+        }
+        .sheet(isPresented:$previewShowing,onDismiss:{pendingText=nil}){
+            VStack(alignment:.leading,spacing:12){
+                Text("ПРЕДПРОСМОТР ИМПОРТА").font(.system(.headline,design:.monospaced))
+                Text("В блокнот ещё ничего не записано.").font(.caption)
+                ScrollView{Text(pendingText ?? "").frame(maxWidth:.infinity,alignment:.leading).padding(10)}
+                HStack{
+                    Button("Добавить"){
+                        if let incoming=pendingText,let combined=try? ScratchpadTransfer.append(note,incoming){note=combined;transferMessage="Текст добавлен.";previewShowing=false}
+                    }.disabled(pendingText.map{(try? ScratchpadTransfer.append(note,$0))==nil} ?? true)
+                    Button("Заменить"){if let incoming=pendingText{note=incoming;transferMessage="Блокнот заменён по вашему выбору.";previewShowing=false}}
+                    Button("Отмена"){previewShowing=false}
+                }
+            }.padding(16).background(ink).foregroundStyle(paper)
+            #if os(macOS)
+            .frame(width:450,height:360)
+            #endif
+        }
+    }
+    #endif
+    var datePanel:some View {
+        VStack(alignment:.leading,spacing:9){
+            Text("КАЛЕНДАРЬ").font(.system(.caption,design:.monospaced))
+            Text(date.formatted(.dateTime.day().month(.wide).year())).font(.system(.title2,design:.monospaced))
+            Text(date.formatted(.dateTime.weekday(.wide))).font(.headline)
+            #if !os(watchOS)
+            DatePicker("Выбрать дату",selection:$date,displayedComponents:.date).datePickerStyle(.graphical)
+            #endif
+            Text("Локальная дата. Без чтения событий.").font(.caption)
+        }
+    }
+}
+@main struct ToolboxApp:App {
+    init(){
+        #if os(macOS)
+        if CommandLine.arguments.contains("--preview-test"){
+            _=NSApplication.shared;NSApp.setActivationPolicy(.prohibited)
+            let suiteName="local.macintosh.toolbox.preview."+UUID().uuidString
+            guard let suite=UserDefaults(suiteName:suiteName) else{exit(1)}
+            suite.set("Synthetic test note",forKey:"privateScratchpadV1")
+            let host=NSHostingController(rootView:ToolboxView(initialPage:.notes).defaultAppStorage(suite))
+            host.sizingOptions=[]
+            let window=NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:460),styleMask:[.borderless],backing:.buffered,defer:false)
+            window.isReleasedWhenClosed=false;window.contentViewController=host;window.setContentSize(NSSize(width:400,height:460));host.view.layoutSubtreeIfNeeded()
+            guard let rep=host.view.bitmapImageRepForCachingDisplay(in:host.view.bounds),!window.isVisible else{exit(1)}
+            host.view.cacheDisplay(in:host.view.bounds,to:rep);window.close();suite.removePersistentDomain(forName:suiteName)
+            print("PASS: hidden real SwiftUI Mac notes dashboard render using isolated synthetic preferences; no actual file picker or notes.")
+            exit(0)
+        }
+        #endif
+    }
+    var body:some Scene {
+        WindowGroup{
+            ToolboxView()
+                #if os(macOS)
+                .frame(minWidth:360,minHeight:420)
+                #endif
+        }
+    }
+}
