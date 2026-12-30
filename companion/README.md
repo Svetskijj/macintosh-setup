@@ -1,4 +1,4 @@
-# Happy Mac Companion 1.5.2
+# Happy Mac Companion 1.6
 
 A separate small macOS desktop mascot and companion panel with original fallback pixel artwork, local clock, 5/25/50-minute focus/break timer and explicit navigation to other utilities. The animated visual responses are ordinary interface effects, not a reconstruction of another app's pet or music-beat detection.
 
@@ -17,3 +17,5 @@ The self-test uses mock track metadata, a nonexistent app test path, synthetic d
 Version 1.5 adds an explicit play/memory mini-game and optional bounded mascot roaming within the visible desktop. No global pointer tracking, network play, persistent game history or access to personal files; animation respects visible-only policy and Reduce Motion.
 
 1.5.2: own local dismissible graphite notification card for distinct mascot events (timer completion/game/reward/trash opt-in), coalesces duplicate local signals, shared system signals remain dashboard-only. No system-wide notification replacement, no actual user events in tests. Original bundled native icon derives from the public pixel icon pack.
+
+1.6: seven virtual pet routines, manual local custom scenario editor, paired memory game, original fallback and optional existing local atlas, distinct timer preset choice and explicit start. Routines represent play, not actual health/work, no new permissions, no external actions, no user scenarios bundled. Neutral source build/sign/self-test and hidden dashboard/mascot render verified. The optional local owner-supplied atlas is not included.

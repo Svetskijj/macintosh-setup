@@ -303,7 +303,7 @@ struct AppLocator {
         return nil
     }
 }
-enum SessionPreset:Int,CaseIterable,Identifiable {
+enum SessionPreset:Int,CaseIterable,Identifiable,Codable {
     case shortBreak=300, focus=1500, deepWork=3000
     var id:Int {rawValue}
     var title:String {switch self{case .shortBreak:return "Перерыв 5 мин";case .focus:return "Фокус 25 мин";case .deepWork:return "Работа 50 мин"}}
@@ -324,6 +324,39 @@ enum PixelGame {
     static func matches(_ expected:[Int],_ entered:[Int])->Bool {
         entered.count<=expected.count && Array(expected.prefix(entered.count))==entered
     }
+}
+struct CustomPetScenario:Codable,Identifiable,Equatable {
+    let id:UUID
+    var name:String
+    var routine:PetRoutine
+    var timer:SessionPreset?
+    static let maxCount=12
+    static func cleanName(_ raw:String)->String? {
+        let v=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !v.isEmpty,v.count<=32,!v.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) else{return nil}
+        return v
+    }
+    static func decoded(_ data:Data?)->[CustomPetScenario] {
+        guard let data,data.count<=8192,let list=try? JSONDecoder().decode([CustomPetScenario].self,from:data),
+        list.count<=maxCount,Set(list.map(\.id)).count==list.count,list.allSatisfy({cleanName($0.name)==$0.name}) else{return []}
+        return list
+    }
+}
+struct PairGame:Equatable {
+    var deck:[Int]=[]
+    var revealed:[Int]=[]
+    var matched:Set<Int>=[]
+    var turns=0
+    var completed:Bool {!deck.isEmpty && matched.count==deck.count}
+    mutating func begin(deck:[Int]?=nil){self.deck=deck ?? [0,0,1,1,2,2].shuffled();revealed=[];matched=[];turns=0}
+    mutating func tap(_ i:Int)->Bool {
+        guard deck.indices.contains(i),!matched.contains(i),!revealed.contains(i),!completed else{return false}
+        if revealed.count==2{revealed=[]}
+        revealed.append(i)
+        if revealed.count==2{turns+=1;if deck[revealed[0]]==deck[revealed[1]]{matched.formUnion(revealed);revealed=[]}}
+        return completed
+    }
+    func visible(_ i:Int)->Bool {matched.contains(i)||revealed.contains(i)}
 }
 final class CompanionState: ObservableObject {
     @Published var now = Date()
@@ -352,6 +385,40 @@ final class CompanionState: ObservableObject {
     @Published private(set) var gameShowing=false
     @Published private(set) var gameMessage="Запомните рисунок"
     @Published private(set) var gameLevel=3
+    @Published private(set) var pairs=PairGame()
+    @Published private(set) var routine:PetRoutine?
+    @Published private(set) var customScenarios:[CustomPetScenario]=[]
+    @Published private(set) var routineLabel=""
+    func saveCustom(editing id:UUID?,name:String,routine:PetRoutine,timer:SessionPreset?)->Bool{
+        guard let cleaned=CustomPetScenario.cleanName(name) else{return false}
+        let entry=CustomPetScenario(id:id ?? UUID(),name:cleaned,routine:routine,timer:timer)
+        if let id{guard let index=customScenarios.firstIndex(where:{$0.id==id}) else{return false};customScenarios[index]=entry}
+        else {guard customScenarios.count<CustomPetScenario.maxCount else{return false};customScenarios.append(entry)}
+        persistCustom();return true
+    }
+    func moveCustom(_ id:UUID,direction:Int){
+        guard let index=customScenarios.firstIndex(where:{$0.id==id}),customScenarios.indices.contains(index+direction),abs(direction)==1 else{return}
+        customScenarios.swapAt(index,index+direction);persistCustom()
+    }
+    func deleteCustom(_ id:UUID){customScenarios.removeAll{$0.id==id};persistCustom()}
+    private func persistCustom(){if let data=try? JSONEncoder().encode(customScenarios),data.count<=8192{preferences?.set(data,forKey:"petCustomScenariosV1")}}
+    func runCustom(_ entry:CustomPetScenario){beginRoutine(entry.routine,chosenName:entry.name,timer:entry.timer,useDefaultTimer:false)}
+
+    private var routineStart:Date?
+    var routineActive:Bool {routinePose(at:now) != nil}
+    var canStartRoutine:Bool {desktopMascot && !resting && !lowBattery && !sessionActive && !workingActive && !trainingActive}
+    func routinePose(at date:Date)->String? {guard let routine,let start=routineStart else{return nil};return routine.pose(at:date.timeIntervalSince(start))}
+    func beginRoutine(_ value:PetRoutine,chosenName:String?=nil,timer:SessionPreset?=nil,useDefaultTimer:Bool=true){
+        guard canStartRoutine else{message="Режим недоступен во время сна, работы или низкого заряда.";return}
+        if let chosen=useDefaultTimer ? value.timerPreset:timer {selectPreset(chosen)}
+        now=Date();routineStart=now;routine=value;routineLabel=chosenName ?? value.rawValue
+        message="Питомец: "+routineLabel;ensureTimer()
+    }
+    func stopRoutine(){routine=nil;routineStart=nil;routineLabel=""}
+    func beginPairs(){pairs.begin()}
+    func tapPair(_ index:Int){if pairs.tap(index){signal("Все пары найдены",reaction:.playWin)}}
+    func resetPairs(){pairs=PairGame()}
+
     var roamAction:()->Void={}
     var feedAction:()->Void={}
     func beginGame(){gamePattern=PixelGame.sequence(gameLevel);gameEntered=[];gameShowing=true;gameMessage="Запомните рисунок"}
@@ -434,6 +501,7 @@ final class CompanionState: ObservableObject {
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
         desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
         preset=SessionPreset(rawValue:preferences?.integer(forKey:"petSessionPreset") ?? 0) ?? .shortBreak
+        customScenarios=CustomPetScenario.decoded(preferences?.data(forKey:"petCustomScenariosV1"))
         manualSleep=preferences?.object(forKey:"petManualSleep") as? Bool ?? false
         if preferences?.bool(forKey:"petMusicOptIn")==true {
             self.restoringMusicPreference=true
@@ -480,6 +548,7 @@ final class CompanionState: ObservableObject {
             guard let self else{return}
             self.advanceSession(to:Date())
             if let training=self.trainingUntil,training<=self.now {self.trainingUntil=nil}
+            if self.routine != nil && (self.routinePose(at:self.now)==nil || !self.canStartRoutine){self.stopRoutine()}
             if self.presentationVisible {
                 if self.showMusic && self.now.timeIntervalSince(self.lastMedia)>=4 {self.refreshMedia()}
                 if self.focusEnabled && self.now.timeIntervalSince(self.lastFocusSample)>=15 {self.sampleFocus()}
@@ -499,7 +568,7 @@ final class CompanionState: ObservableObject {
         if presentationVisible != visible {
             presentationVisible=visible
             if visible {
-                advanceSession(to:Date())
+                advanceSession(to:Date());if routinePose(at:now)==nil{stopRoutine()}
                 // New baseline after hiding; not an invented charge event.
                 battery=PowerStatus.sample();lastPower=now;lastMedia = .distantPast
                 mediaBaseline=false;outputBaseline=false;lastTrashNonempty=nil
@@ -752,9 +821,33 @@ struct CompanionNoticeCard:View {
          .accessibilityElement(children:.contain).accessibilityLabel("Локальное уведомление питомца")
     }
 }
+struct DashboardPetArt:View {
+    let art:NSImage?
+    @ObservedObject var motion:MascotMotion
+    var body:some View {
+        if let image=motion.frame ?? art{
+            Image(nsImage:image).resizable().interpolation(.none).scaledToFit().padding(9).accessibilityLabel("Ваш рисунок Happy Mac")
+        }else{BasicPixelMark().frame(width:90,height:86)}
+    }
+}
 struct CompanionView:View {
     @ObservedObject var state:CompanionState
+    let motion:MascotMotion
     @State private var hovered=false
+    @State private var appsExpanded=false
+    @State private var customExpanded=false
+    @State private var customName=""
+    @State private var customRoutine=PetRoutine.greeting
+    @State private var customTimer=0
+    @State private var editing:UUID?
+    @State private var deleting:UUID?
+    @State private var confirmDelete=false
+    init(state:CompanionState,motion:MascotMotion=MascotMotion(),settingsInitiallyExpanded:Bool=false,gamesInitiallyExpanded:Bool=false,customInitiallyExpanded:Bool=false){
+        self.state=state;self.motion=motion
+        _settingsExpanded=State(initialValue:settingsInitiallyExpanded);_gamesExpanded=State(initialValue:gamesInitiallyExpanded);_customExpanded=State(initialValue:customInitiallyExpanded)
+    }
+    @State private var settingsExpanded=false
+    @State private var gamesExpanded=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         ScrollView {
@@ -768,12 +861,7 @@ struct CompanionView:View {
             ZStack {
                 RoundedRectangle(cornerRadius:12).fill(panel)
                 RoundedRectangle(cornerRadius:12).stroke(ash.opacity(0.35),lineWidth:1)
-                if let art=state.art {
-                    Image(nsImage:art).resizable().interpolation(.none).scaledToFit()
-                        .padding(9).accessibilityLabel("Ваш рисунок Happy Mac")
-                } else {
-                    BasicPixelMark().frame(width:90,height:86)
-                }
+                DashboardPetArt(art:state.art,motion:motion)
             }.frame(width:136,height:130)
              .scaleEffect(reduceMotion ? 1 : (state.eventPulse ? 1.045 : (hovered ? 1.035 : 1)))
              .offset(y:reduceMotion ? 0 : (state.eventPulse || hovered ? -2:0))
@@ -788,6 +876,7 @@ struct CompanionView:View {
                     .animation(reduceMotion ? nil:.easeInOut(duration:0.24),value:state.eventText)
             }
             Text("\(state.battery.explanation) · \(state.network.label)").font(.system(size:8,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
+            DisclosureGroup("Приложения",isExpanded:$appsExpanded){
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
                 ForEach(ToolTarget.allCases) { target in
                     Button { state.open(target) } label: {
@@ -806,6 +895,7 @@ struct CompanionView:View {
                      .help(target.subtitle)
                 }
             }
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             VStack(spacing:5) {
                 HStack {
                     Text("ТАЙМЕР").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
@@ -823,8 +913,6 @@ struct CompanionView:View {
                 }
                 ProgressView(value:state.elapsed).progressViewStyle(.linear).tint(chalk)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
-            Toggle("Музыка и звук",isOn:$state.showMusic).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
-                .help("Только при включении: текущая песня в уже открытой Музыке и текущий звуковой выход")
             if state.showMusic {
                 VStack(alignment:.leading,spacing:6) {
                     Text(state.music.name.isEmpty ? state.music.label:state.music.name).font(.system(size:11,weight:.semibold,design:.monospaced)).lineLimit(1)
@@ -836,6 +924,92 @@ struct CompanionView:View {
                         Button {state.controlMusic(.next)} label:{Image(systemName:"forward.fill")}.help("Следующий трек")
                         Spacer()
                     }.disabled(state.music.availability == .off || state.music.availability == .notRunning || state.music.availability == .denied || state.music.availability == .unavailable || state.music.availability == .waiting)
+                }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
+            }
+            VStack(alignment:.leading,spacing:6){
+                Text("СЦЕНАРИИ ПИТОМЦА").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:6){
+                    ForEach(PetRoutine.allCases){routine in
+                        Button(routine.rawValue){state.beginRoutine(routine)}.disabled(!state.canStartRoutine).controlSize(.small)
+                    }
+                    Button("Прогулка / стоп",action:state.roamAction).controlSize(.small)
+                    Button("Угостить",action:state.feedAction).controlSize(.small)
+                    Button(state.manualSleep ? "Разбудить":"Сон"){state.manualSleep.toggle()}.controlSize(.small)
+                    Button(state.manualWorking ? "Поза · стоп":"Рабочая поза"){state.toggleWorking()}.controlSize(.small)
+                }
+                if let routine=state.routine,state.routineActive{
+                    HStack{Text(state.routineLabel.isEmpty ? routine.rawValue:state.routineLabel).font(.system(size:10,design:.monospaced));Spacer();Button("Стоп"){state.stopRoutine()}.controlSize(.small)}
+                }
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
+            DisclosureGroup("Свои сценарии",isExpanded:$customExpanded){
+                VStack(alignment:.leading,spacing:7){
+                    ForEach(Array(state.customScenarios.enumerated()),id:\.element.id){entry in
+                        HStack{
+                            Button(entry.element.name){state.runCustom(entry.element)}.disabled(!state.canStartRoutine)
+                            Spacer()
+                            Button{state.moveCustom(entry.element.id,direction:-1)}label:{Image(systemName:"arrow.up")}.disabled(entry.offset==0).help("Выше")
+                            Button{state.moveCustom(entry.element.id,direction:1)}label:{Image(systemName:"arrow.down")}.disabled(entry.offset+1>=state.customScenarios.count).help("Ниже")
+                            Button{editing=entry.element.id;customName=entry.element.name;customRoutine=entry.element.routine;customTimer=entry.element.timer?.rawValue ?? 0}label:{Image(systemName:"pencil")}.help("Изменить")
+                            Button{deleting=entry.element.id;confirmDelete=true}label:{Image(systemName:"trash")}.help("Удалить сценарий")
+                        }.controlSize(.small)
+                    }
+                    TextField("Название (до 32 символов)",text:$customName)
+                    Picker("Действие",selection:$customRoutine){ForEach(PetRoutine.allCases){Text($0.rawValue).tag($0)}}
+                    Picker("Режим таймера",selection:$customTimer){
+                        Text("Не менять").tag(0)
+                        ForEach(SessionPreset.allCases){Text($0.title).tag($0.rawValue)}
+                    }
+                    Text("Таймер только выбирается, старт отдельно. Продолжительность анимации: \(Int(customRoutine.duration)) с.").font(.caption2).foregroundStyle(ash)
+                    HStack{
+                        Button(editing==nil ? "Добавить":"Сохранить"){
+                            if state.saveCustom(editing:editing,name:customName,routine:customRoutine,timer:SessionPreset(rawValue:customTimer)){
+                                customName="";editing=nil;customTimer=0
+                            }
+                        }.disabled(CustomPetScenario.cleanName(customName)==nil || (editing==nil && state.customScenarios.count>=CustomPetScenario.maxCount))
+                        if editing != nil{Button("Отмена"){editing=nil;customName="";customTimer=0}}
+                    }.controlSize(.small)
+                    Text("Только локальные сценарии питомца, без команд системе, скриптов и сети.").font(.caption2).foregroundStyle(ash)
+                }.padding(.top,6)
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
+            .confirmationDialog("Удалить свой сценарий?",isPresented:$confirmDelete){
+                Button("Удалить",role:.destructive){if let deleting{state.deleteCustom(deleting)};deleting=nil}
+                Button("Отмена",role:.cancel){deleting=nil}
+            }
+            DisclosureGroup("Игры",isExpanded:$gamesExpanded){
+                VStack(alignment:.leading,spacing:8){
+                Text(state.gameMessage).font(.system(size:10,design:.monospaced))
+                if state.gameShowing{
+                    Text(state.gamePattern.map{PixelGame.glyphs[$0]}.joined(separator:"  ")).font(.system(size:19,weight:.bold,design:.monospaced))
+                    Button("Готов повторить"){state.beginGuess()}.controlSize(.small)
+                }else if !state.gamePattern.isEmpty{
+                    HStack{ForEach(PixelGame.glyphs.indices,id:\.self){i in Button(PixelGame.glyphs[i]){state.guess(i)}.controlSize(.small)}}
+                    Text("Введено: \(state.gameEntered.count)").font(.caption2)
+                }else{Button("Игра: запомни рисунок"){state.beginGame()}.controlSize(.small)}
+                Button("Сброс игры"){state.resetGame()}.buttonStyle(.plain).font(.caption2)
+
+                    Divider()
+                    Text("НАЙДИ ПАРЫ").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                    if state.pairs.deck.isEmpty || state.pairs.completed{
+                        Button(state.pairs.completed ? "Новая партия":"Начать пары"){state.beginPairs()}.controlSize(.small)
+                    }
+                    if !state.pairs.deck.isEmpty{
+                        LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible()),GridItem(.flexible())],spacing:6){
+                            ForEach(state.pairs.deck.indices,id:\.self){i in
+                                Button(state.pairs.visible(i) ? PixelGame.glyphs[state.pairs.deck[i]]:"?"){state.tapPair(i)}
+                                    .font(.system(size:17,weight:.bold,design:.monospaced)).disabled(state.pairs.matched.contains(i))
+                                    .accessibilityLabel(state.pairs.visible(i) ? "Фигура "+PixelGame.glyphs[state.pairs.deck[i]]:"Закрытая карточка \(i+1)")
+                            }
+                        }
+                        Text("Ходы: \(state.pairs.turns) · Пары: \(state.pairs.matched.count/2)/3").font(.caption2)
+                        Button("Сброс пар"){state.resetPairs()}.buttonStyle(.plain).font(.caption2)
+                    }
+                }.padding(.top,6)
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
+            DisclosureGroup("Настройки и разрешения",isExpanded:$settingsExpanded){
+                VStack(alignment:.leading,spacing:8){
+                    Toggle("Музыка и звук",isOn:$state.showMusic).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+                    Text(state.showMusic ? "Музыка: "+state.music.label:"Музыка: выключено").font(.caption2).foregroundStyle(ash)
+                    if state.showMusic {
                     Text(state.output.name).font(.system(size:10,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
                     if state.output.adjustable {
                         HStack {
@@ -846,28 +1020,19 @@ struct CompanionView:View {
                     Button("Настройки звука") {OutputAudio.openSoundSettings()}.buttonStyle(.plain)
                         .font(.system(size:10,design:.monospaced)).help("Открыть Системные настройки; выберите Звук")
                     Text("Пульсация статуса, не анализ ритма").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
-                }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
-            }
-            VStack(alignment:.leading,spacing:6){
-                Text("ИГРЫ И ДВИЖЕНИЕ").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
-                HStack{Button("Прогулка / стоп",action:state.roamAction);Button("Угостить",action:state.feedAction)}.controlSize(.small)
-                Text(state.gameMessage).font(.system(size:10,design:.monospaced))
-                if state.gameShowing{
-                    Text(state.gamePattern.map{PixelGame.glyphs[$0]}.joined(separator:"  ")).font(.system(size:19,weight:.bold,design:.monospaced))
-                    Button("Готов повторить"){state.beginGuess()}.controlSize(.small)
-                }else if !state.gamePattern.isEmpty{
-                    HStack{ForEach(PixelGame.glyphs.indices,id:\.self){i in Button(PixelGame.glyphs[i]){state.guess(i)}.controlSize(.small)}}
-                    Text("Введено: \(state.gameEntered.count)").font(.caption2)
-                }else{Button("Игра: запомни рисунок"){state.beginGame()}.controlSize(.small)}
-                Button("Сброс игры"){state.resetGame()}.buttonStyle(.plain).font(.caption2)
-            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
-            Toggle("Сон питомца",isOn:$state.manualSleep).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+
+                    }
             Toggle("Связать сон с Фокусом",isOn:Binding(get:{state.focusEnabled},set:{state.setFocusSharing($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
                 .help("Только разрешённый общий статус Фокуса, не конкретный режим и не уведомления. "+state.focusMessage)
             Toggle("Реакция на пустую корзину",isOn:Binding(get:{state.trashWatch},set:{state.setTrashWatch($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
                 .help("Только доступный суммарный признак локальной корзины, без имён файлов. "+state.trashMessage)
             Toggle("Питомец на рабочем столе",isOn:$state.desktopMascot).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
             Toggle("Плавающее окно управления",isOn:$state.floating).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+
+                    Text("Focus: "+state.focusMessage+" · Корзина: "+state.trashMessage).font(.caption2).foregroundStyle(ash)
+                    Text("Разрешения и музыка изменяются только здесь по вашему выбору.").font(.caption2).foregroundStyle(ash)
+                }.padding(.top,6)
+            }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             HStack(spacing:5) {
                 Button("Папка") { state.chooseWorkspace() }.buttonStyle(.plain).help("Выбрать папку с приложениями")
                 Button("Обновить") { state.refresh();state.message="Список обновлён" }.buttonStyle(.plain)
@@ -1060,7 +1225,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         window.appearance=NSAppearance(named:.darkAqua)
         window.isReleasedWhenClosed=false
         window.delegate=self
-        let host=NSHostingController(rootView:CompanionView(state:state));host.sizingOptions=[]
+        let host=NSHostingController(rootView:CompanionView(state:state,motion:motion));host.sizingOptions=[]
         window.contentViewController=host
         window.setContentSize(NSSize(width:326,height:535))
         window.level=state.floating ? .floating : .normal
@@ -1106,6 +1271,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.$showMusic.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicEnabled")}.store(in:&observations)
         state.$music.map{$0.playing}.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicPlaying")}.store(in:&observations)
         state.$trashWatch.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotTrashEnabled")}.store(in:&observations)
+        state.$routine.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$now.map{[weak self] date in self?.state.routinePose(at:date)}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$trainingUntil.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$manualWorking.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$now.map{[weak self] _ in self?.state.workingActive ?? false}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
@@ -1334,7 +1501,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         guard presentedPet() else{stopMotion();return}
         let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if roamTimer != nil && !canRoam {stopRoam();return}
-        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive,roam:roamDirection)
+        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive,roam:roamDirection,routine:state.routinePose(at:state.now))
         if motion.pose != pose {motion.pose=pose}
         if UserDefaults.standard.string(forKey:"desktopMascotCurrentPose") != pose {
             UserDefaults.standard.set(pose,forKey:"desktopMascotCurrentPose")
@@ -1438,7 +1605,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     private func dragMascot(){
         guard let mascot,state.desktopMascot else{return}
-        stopRoam(update:false)
+        stopRoam(update:false);state.stopRoutine()
         let point=NSEvent.mouseLocation
         if dragStart==nil {
             dragStart=point;dragOrigin=mascot.frame.origin;previousDragPoint=point
@@ -1468,7 +1635,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         updateMotion()
     }
     private var canRoam:Bool {
-        presentedPet() && dragStart==nil && !state.resting && !state.lowBattery && !state.workingActive && !state.sessionActive && !state.trainingActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        presentedPet() && dragStart==nil && !state.resting && !state.lowBattery && !state.workingActive && !state.sessionActive && !state.trainingActive && !state.routineActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
     @objc func feedPet(_ sender:Any?){
         guard presentedPet(),!state.resting,!state.lowBattery else{return}
@@ -1532,7 +1699,14 @@ func selfTest()->Bool {
     let visible=CGRect(x:0,y:56,width:1352,height:793)
     let pet=MascotPlacement.frame(visible:visible)
     let secondary=CGRect(x:1352,y:100,width:1024,height:700)
-    guard !state.focusEnabled,!state.trashWatch,!state.manualSleep,
+    guard PetRoutine.allCases.count==7,PetRoutine.desk.timerPreset == .deepWork,PetRoutine.focus.timerPreset == .focus,PetRoutine.breakTime.timerPreset == .shortBreak,
+          CustomPetScenario.cleanName("  Test  ")=="Test",CustomPetScenario.cleanName("bad\nname")==nil,CustomPetScenario.cleanName(String(repeating:"x",count:33))==nil,
+          !state.focusEnabled,!state.trashWatch,!state.manualSleep,
+          PetRoutine.exercise.pose(at:0)=="wave",PetRoutine.exercise.pose(at:1)=="running",PetRoutine.exercise.pose(at:4)=="jump",PetRoutine.exercise.pose(at:5)=="rest",PetRoutine.exercise.pose(at:9)==nil,
+          PetRoutine.nap.pose(at:5)=="sleep",PetRoutine.desk.pose(at:3)=="review",PetRoutine.greeting.pose(at:3)==nil,
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,routine:"jump")=="jump",
+          PetPosePolicy.pose(drag:nil,lowBattery:true,reaction:nil,sleep:false,routine:"jump")=="lowBattery",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:"wave",sleep:false,routine:"jump")=="wave",
           CompanionToastPolicy.canShowOnMascot(.timerDone),CompanionToastPolicy.canShowOnMascot(.playWin),!CompanionToastPolicy.canShowOnMascot(.music),!CompanionToastPolicy.canShowOnMascot(.network),
           PixelGame.matches([1,2,3],[1,2]),!PixelGame.matches([1,2,3],[1,3]),!PixelGame.matches([1],[1,2]),
           PetRoamPolicy.offset(elapsed:0,distance:120)==0,PetRoamPolicy.offset(elapsed:3,distance:120)==120,PetRoamPolicy.offset(elapsed:6,distance:120)==0,
@@ -1569,6 +1743,15 @@ func selfTest()->Bool {
           AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
+    guard state.saveCustom(editing:nil,name:"Example",routine:.desk,timer:.deepWork),state.saveCustom(editing:nil,name:"Example 2",routine:.nap,timer:nil),state.customScenarios.count==2 else{return false}
+    let firstID=state.customScenarios[0].id
+    state.moveCustom(firstID,direction:1);guard state.customScenarios.last?.id==firstID else{return false}
+    guard state.saveCustom(editing:firstID,name:"Edited",routine:.focus,timer:.focus),state.customScenarios.last?.name=="Edited" else{return false}
+    state.deleteCustom(firstID);guard state.customScenarios.count==1 else{return false}
+    var pairs=PairGame();pairs.begin(deck:[0,1,0,2,1,2])
+    guard !pairs.tap(0),!pairs.tap(1),pairs.turns==1,!pairs.completed else{return false}
+    guard !pairs.tap(2),!pairs.tap(0),pairs.matched.count==2 else{return false}
+    _=pairs.tap(1);_=pairs.tap(4);_=pairs.tap(3);guard pairs.tap(5),pairs.completed,pairs.turns==4 else{return false}
     state.beginGame();guard state.gameShowing,state.gamePattern.count==3 else{return false}
     let pattern=state.gamePattern;state.beginGuess()
     pattern.forEach{state.guess($0)}
@@ -1601,14 +1784,15 @@ func selfTest()->Bool {
     defer {prefs.removePersistentDomain(forName:suite)}
     let first=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
     first.floating=true;first.desktopMascot=false;first.selectPreset(.focus)
+    guard first.saveCustom(editing:nil,name:"Persisted sample",routine:.desk,timer:.deepWork) else{return false}
     let again=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    guard again.floating && !again.desktopMascot && again.preset == .focus else{return false}
+    guard again.floating && !again.desktopMascot && again.preset == .focus,again.customScenarios.count==1,again.customScenarios.first?.name=="Persisted sample" else{return false}
     again.desktopMascot=true
     let last=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
     guard last.desktopMascot else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, local notice source filter and dismiss, optional floating control-window preference persistence, safe workspace route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, local notice source filter and dismiss, seven approved pose scenarios, validated custom edit/reorder/delete and pair game, optional floating control-window preference persistence, safe workspace route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--preview-test") {
@@ -1617,7 +1801,9 @@ if CommandLine.arguments.contains("--preview-test") {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let preview=CompanionState(startClock:false,preferences:nil,loadArt:false)
-    let host=NSHostingController(rootView:CompanionView(state:preview))
+    _=preview.saveCustom(editing:nil,name:"Synthetic scenario",routine:.focus,timer:.focus)
+    preview.beginPairs()
+    let host=NSHostingController(rootView:CompanionView(state:preview,settingsInitiallyExpanded:true,gamesInitiallyExpanded:true,customInitiallyExpanded:true))
     host.sizingOptions=[]
     let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:326,height:535),styleMask:[.titled,.closable],backing:.buffered,defer:false)
     panel.isReleasedWhenClosed=false
@@ -1649,7 +1835,23 @@ if CommandLine.arguments.contains("--preview-test") {
     petPanel.isReleasedWhenClosed=false;petPanel.contentViewController=petHost;petPanel.setContentSize(NSSize(width:112,height:122));petHost.view.layoutSubtreeIfNeeded()
     guard let rep=petHost.view.bitmapImageRepForCachingDisplay(in:petHost.view.bounds),!petPanel.isVisible else{exit(1)}
     petHost.view.cacheDisplay(in:petHost.view.bounds,to:rep);petPanel.close()
-    print("PASS: actual hidden 326×535 dashboard and 112×122 mascot local notification renders; dismissal, timer/game states, no visible window, stored preferences or external action.")
+    if CommandLine.arguments.contains("--preview-artifact"){
+        let proof=CompanionState(startClock:false,preferences:nil,testWorkspace:URL(fileURLWithPath:"/nonexistent-companion-proof"),loadArt:false)
+        proof.now=Date(timeIntervalSince1970:1_700_000_000);proof.battery=PowerStatus(percent:75,charging:false)
+        proof.availability=Dictionary(uniqueKeysWithValues:ToolTarget.allCases.map{($0,false)})
+        _=proof.saveCustom(editing:nil,name:"Пример сценария",routine:.desk,timer:.deepWork)
+        proof.beginPairs()
+        let proofHost=NSHostingController(rootView:CompanionView(state:proof,settingsInitiallyExpanded:true,gamesInitiallyExpanded:true,customInitiallyExpanded:true));proofHost.sizingOptions=[]
+        let proofPanel=NSWindow(contentRect:NSRect(x:0,y:0,width:326,height:1450),styleMask:[.borderless],backing:.buffered,defer:false)
+        proofPanel.isReleasedWhenClosed=false;proofPanel.contentViewController=proofHost;proofPanel.setContentSize(NSSize(width:326,height:1450));proofHost.view.layoutSubtreeIfNeeded()
+        guard let proofRep=proofHost.view.bitmapImageRepForCachingDisplay(in:proofHost.view.bounds),!proofPanel.isVisible else{exit(1)}
+        proofHost.view.cacheDisplay(in:proofHost.view.bounds,to:proofRep)
+        guard let data=proofRep.representation(using:.png,properties:[:]) else{exit(1)}
+        do{try data.write(to:URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Synthetic-Preview.png"),options:.atomic)}catch{exit(1)}
+        proofPanel.close()
+        print("Synthetic-Preview.png rendered: synthetic local state only, all disclosures opened.")
+    }
+    print("PASS: actual hidden 326×535 dashboard and 112×122 mascot render; scenarios, pair/custom/settings disclosures, dismissal and timer states; no visible window, stored preferences or external action.")
     exit(0)
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}

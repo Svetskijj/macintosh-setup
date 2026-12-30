@@ -79,11 +79,38 @@ final class PetAtlas {
         return frame(look[index].frame)
     }
     var stateCount:Int {manifest.states.count}
+    func hasState(_ name:String)->Bool {manifest.states[name] != nil}
+}
+enum PetRoutine:String,CaseIterable,Identifiable,Codable {
+    case greeting="Утро",desk="Работа",focus="Фокус",breakTime="Перерыв",exercise="Спорт",nap="Отдых",evening="Вечер"
+    var id:String{rawValue}
+    // Authored atlas poses only. A routine is play, not a sensor or actual user activity.
+    var phases:[(name:String,seconds:TimeInterval)] {
+        switch self{
+        case .exercise:return [("wave",1),("running",3),("jump",1),("rest",4)]
+        case .desk:return [("waiting",2),("review",12),("celebrate",1),("rest",3)]
+        case .nap:return [("rest",4),("sleep",20),("wave",1)]
+        case .greeting:return [("wave",1),("jump",1),("celebrate",1)]
+        case .focus:return [("waiting",2),("review",15),("rest",3)]
+        case .breakTime:return [("wave",1),("rest",12),("jump",1)]
+        case .evening:return [("wave",1),("rest",5),("sleep",20)]
+        }
+    }
+    var timerPreset:SessionPreset? {
+        switch self{case .desk:return .deepWork;case .focus:return .focus;case .breakTime:return .shortBreak;default:return nil}
+    }
+    var duration:TimeInterval{phases.reduce(0){$0+$1.seconds}}
+    func pose(at elapsed:TimeInterval)->String? {
+        guard elapsed.isFinite,elapsed>=0 else{return nil}
+        var remaining=elapsed
+        for phase in phases{if remaining<phase.seconds{return phase.name};remaining-=phase.seconds}
+        return nil
+    }
 }
 enum PetDragDirection {case left,right,stationary}
 enum PetPosePolicy {
     // Movement > low battery > actual local alert > sleep/Focus > calm rest.
-    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false,breakActive:Bool=false,roam:PetDragDirection?=nil)->String {
+    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false,breakActive:Bool=false,roam:PetDragDirection?=nil,routine:String?=nil)->String {
         if let drag {
             switch drag {case .left:return "draggingLeft";case .right:return "draggingRight";case .stationary:return "dragging"}
         }
@@ -93,6 +120,7 @@ enum PetPosePolicy {
         if training{return "training"}
         if working{return "working"}
         if breakActive{return "rest"}
+        if let routine{return routine}
         if let roam{switch roam{case .left:return "runLeft";case .right,.stationary:return "runRight"}}
         return musicPlaying ? "musicIdle":"idle"
     }
