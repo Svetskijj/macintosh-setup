@@ -178,6 +178,7 @@ struct CompanionSettingsView: View {
     @State private var expanded:MacintoshSettingsSection? = .appearance
     @State private var confirmReset=false
     @State private var notice=""
+    @State private var alertDetails=false
     #if os(iOS)
     @State private var exporting=false
     @State private var importing=false
@@ -310,7 +311,12 @@ struct CompanionSettingsView: View {
             })).disabled(model.timerAlertsBusy)
             if model.timerAlertsBusy{ProgressView().accessibilityLabel("Ожидаем разрешение")}
             if !model.timerAlertStatus.isEmpty{hint(model.timerAlertStatus)}
-            hint("Один локальный сигнал после реально запущенного таймера. Пауза или сброс отменяет ожидающий сигнал. Apple управляет видом и звуком.")
+            if model.timerPermissionLabel=="Разрешено" || model.timerPermissionLabel=="Тихая доставка" {
+                Button(alertDetails ? "Скрыть подробности":"Подробнее об уведомлениях"){alertDetails.toggle()}.buttonStyle(.plain).font(.caption2)
+                if alertDetails{hint("Один локальный сигнал после реально запущенного таймера. Пауза или сброс отменяет ожидающий сигнал. Apple управляет видом и звуком.")}
+            }else{
+                hint("Один локальный сигнал после реально запущенного таймера. Apple управляет видом и разрешением.")
+            }
             #if os(iOS)
             Button{if let url=URL(string:UIApplication.openSettingsURLString){UIApplication.shared.open(url)}}label:{
                 Label("Системные настройки приложения",systemImage:"gearshape")
@@ -333,7 +339,7 @@ struct CompanionSettingsView: View {
             hint("Экспорт и импорт файлов доступны в приложении iPhone. Настройки двух устройств независимы.")
             #endif
             Button(role:.destructive){confirmReset=true}label:{Label("Сброс оформления",systemImage:"arrow.counterclockwise")}.buttonStyle(.bordered)
-            hint("Не удаляет блокнот, Бро, рекорды, календарь и сессию таймера.")
+            hint("Не удаляет блокнот, Бро, рекорды, свои сценарии, календарь и сессию таймера.")
         case .diagnostics:
             let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
             let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"

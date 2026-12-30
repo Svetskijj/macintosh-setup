@@ -49,7 +49,10 @@ import SwiftUI
         case .bro:BroMobileView()
         case .calendar:GraphiteCalendarView(demo:false)
         case .reminders:GraphiteRemindersView(demo:false)
-        case .pet:HappyMacPlayground {mood in PlaygroundSprite(mood:mood)}
+        case .pet:HappyMacPlayground(openModule:{openModule($0)},chooseTimer:{kind in
+                    guard HMPScenarioTimerPolicy.canSelect(model.state.phase) else{return false}
+                    model.select(kind);return true
+                }) {mood,replay in PlaygroundSprite(mood:mood,replay:replay)}
         case .settings:CompanionSettingsView(model:model)
         case .toolbox,.clock:EmbeddedToolboxView(initialPage:route == .clock ? .clock:.calc).id(route)
         case .timer:

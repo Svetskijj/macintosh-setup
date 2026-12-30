@@ -84,7 +84,10 @@ import AppIntents
         case .reminders:GraphiteRemindersView(demo:false)
         case .pet:
             NavigationStack {
-                HappyMacPlayground { mood in PlaygroundSprite(mood:mood) }
+                HappyMacPlayground(openModule:{openModule($0)},chooseTimer:{kind in
+                    guard HMPScenarioTimerPolicy.canSelect(model.state.phase) else{return false}
+                    model.select(kind);return true
+                }) { mood,replay in PlaygroundSprite(mood:mood,replay:replay) }
                     .toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){activeModule=nil}}}
             }
         case .camera:StillCameraView()

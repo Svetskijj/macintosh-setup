@@ -4,7 +4,17 @@ import Foundation
 // Artwork is injected by the host. This file contains no mascot images and
 // reads no Photos, health, camera, notification or system input.
 struct HappyMacPlayground<Pet:View>: View {
-    private let pet: (HMPMood)->Pet
+    private let pet: (HMPMood,Int)->Pet
+    private let openModule:(MobileRoute)->Void
+    private let chooseTimer:(Session.Kind)->Bool
+    @AppStorage("happyMac-custom-scenarios-v1") private var scenarioData=Data()
+    @State private var showCustom=false
+    @State private var editingScenario:HMPUserScenario?
+    @State private var deleteScenario:HMPUserScenario?
+    @State private var showDeleteConfirmation=false
+    @State private var scenarioNotice=""
+    @State private var runner=HMPScenarioRunner()
+    @AppStorage("petMotionEnabled") private var petMotion=true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("happyMac.play.records.enabled.v1") private var saveRecords=false
@@ -14,16 +24,23 @@ struct HappyMacPlayground<Pet:View>: View {
     @AppStorage("happyMac.play.record.feedTime.v1") private var bestFeedTime=0
     @State private var game=HMPGame(seed:UInt64.random(in:UInt64.min...UInt64.max))
     @State private var readyTask:Task<Void,Never>?
-    @State private var moodTask:Task<Void,Never>?
+    @State private var careTask:Task<Void,Never>?
+    @State private var care=HMPCareState()
+    @State private var showPresets=false
+    @State private var showRecords=false
+    @State private var dropProgress:CGFloat=0
     @State private var dragX:CGFloat=0
     @State private var dragY:CGFloat=0
     @State private var dragMood:HMPMood?
-    @State private var asleep=false
 
-    init(@ViewBuilder pet:@escaping (HMPMood)->Pet) { self.pet=pet }
+    init(openModule:@escaping (MobileRoute)->Void = {_ in},chooseTimer:@escaping (Session.Kind)->Bool = {_ in false},@ViewBuilder pet:@escaping (HMPMood,Int)->Pet) {
+        self.openModule=openModule;self.chooseTimer=chooseTimer;self.pet=pet
+    }
 
     private var now:Int64 { Int64(ProcessInfo.processInfo.systemUptime*1000) }
-    private var puppetMood:HMPMood { dragMood ?? game.mood }
+    private var puppetMood:HMPMood { dragMood ?? (game.mode == .care ? care.mood:game.mood) }
+    private var replay:Int{game.mode == .care ? care.replay:game.attempts+game.entered+game.memoryLevel}
+    private var animateEffects:Bool{!reduceMotion && petMotion && scenePhase == .active}
     private var petSize:CGFloat {
         #if os(watchOS)
         77
@@ -47,13 +64,26 @@ struct HappyMacPlayground<Pet:View>: View {
                     .accessibilityLabel("Статус: "+status)
                 controls
                 if let result=game.result { resultCard(result) }
-                if saveRecords { records }
-                Toggle("Рекорды",isOn:$saveRecords).font(.caption)
-                    .onChange(of:saveRecords){ _,enabled in if !enabled {clearRecords()} }
-                    .accessibilityHint("По умолчанию выключено. Только локальные рекорды на этом устройстве.")
+                Button{showRecords.toggle()}label:{HStack{Text("Рекорды игр");Spacer();Image(systemName:showRecords ? "chevron.up":"chevron.down")}}.font(.caption2).buttonStyle(.plain)
+                if showRecords {
+                    if saveRecords { records }
+                    Toggle("Хранить рекорды",isOn:$saveRecords).font(.caption)
+                        .onChange(of:saveRecords){ _,enabled in if !enabled {clearRecords()} }
+                        .accessibilityHint("По умолчанию выключено. Только локальные рекорды на этом устройстве. Отключение стирает рекорды.")
+                }
             }.padding(.horizontal,6).padding(.bottom,8)
         }
+        .sheet(item:$editingScenario){item in
+            HMPScenarioEditor(scenario:item){edited in
+                saveScenario(edited)
+            }
+        }
+        .confirmationDialog("Удалить свой сценарий?",isPresented:$showDeleteConfirmation,titleVisibility:.visible){
+            Button("Удалить",role:.destructive){if let item=deleteScenario{removeScenario(item)};deleteScenario=nil}
+            Button("Отмена",role:.cancel){deleteScenario=nil}
+        }message:{Text("Удаляется только выбранный пользовательский сценарий. Остальные данные не меняются.")}
         .onDisappear { pause() }
+        .onChange(of:editingScenario?.id){_,id in if id != nil{pause()}}
         .onChange(of:scenePhase){_,phase in if phase != .active { pause() }}
         .onChange(of:game.result){_,result in if let result {remember(result)}}
     }
@@ -62,7 +92,7 @@ struct HappyMacPlayground<Pet:View>: View {
         LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5) {
             ForEach(HMPMode.allCases) { mode in
                 Button {
-                    cancelTasks();asleep=false;dragMood=nil;game.select(mode)
+                    cancelTasks();care.cancel();runner.cancel();dragMood=nil;game.select(mode)
                 } label: {
                     Text(mode.title).font(.caption2.weight(.semibold))
                         .frame(maxWidth:.infinity,minHeight:30)
@@ -76,8 +106,16 @@ struct HappyMacPlayground<Pet:View>: View {
 
     private var petStage:some View {
         Button(action:touchPet) {
-            pet(puppetMood)
+            pet(puppetMood,replay)
                 .frame(width:petSize,height:petSize)
+                .overlay(alignment:.topLeading){
+                    if game.mode == .care && care.mood == .eating && animateEffects {
+                        Text("◆").font(.system(.caption2,design:.monospaced).weight(.bold))
+                            .offset(x:petSize*(0.1+dropProgress*0.4),y:petSize*(0.03+dropProgress*0.35))
+                            .opacity(1-dropProgress*0.7)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .offset(x:reduceMotion ? 0 : dragX,y:reduceMotion ? 0 : dragY)
                 .frame(maxWidth:.infinity,minHeight:petSize+10)
                 .contentShape(Rectangle())
@@ -87,23 +125,23 @@ struct HappyMacPlayground<Pet:View>: View {
         .accessibilityHint(game.mode == .care ? "Можно также перетаскивать питомца внутри этой области." : "")
         .simultaneousGesture(DragGesture(minimumDistance:12,coordinateSpace:.local)
             .onChanged { v in
-                guard game.mode == .care,!asleep else { return }
-                moodTask?.cancel()
+                guard game.mode == .care,!care.asleep else { return }
+                if dragMood==nil{careTask?.cancel();care.cancel(toIdle:false)}
                 dragX=min(23,max(-23,v.translation.width))
                 dragY=min(9,max(-9,v.translation.height))
                 if abs(v.translation.width)>4 {dragMood=v.translation.width>=0 ? .runRight : .runLeft }
                 else { dragMood = .idle }
             }.onEnded {_ in
                 guard game.mode == .care else { return }
-                if reduceMotion {dragX=0;dragY=0} else {withAnimation(.easeOut(duration:0.18)){dragX=0;dragY=0}}
+                if !animateEffects {dragX=0;dragY=0} else {withAnimation(.easeOut(duration:0.18)){dragX=0;dragY=0}}
                 dragMood=nil
-                if !asleep {respond(.wave)}
+                if !care.asleep {beginCare(.greet)}
             })
     }
 
     private var status:String {
         switch game.mode {
-        case .care: return asleep ? "Спит. Коснись, чтобы разбудить." : "Погладь, перетащи или дай отдохнуть."
+        case .care: return care.text
         case .reaction:
             switch game.phase {
             case .reactionWaiting: return "Жди сигнала. Не нажимай!"
@@ -128,12 +166,7 @@ struct HappyMacPlayground<Pet:View>: View {
     @ViewBuilder private var controls:some View {
         switch game.mode {
         case .care:
-            HStack(spacing:5) {
-                Button(asleep ? "Будить" : "Спать"){toggleSleep()}.frame(maxWidth:.infinity)
-                Button("Играть"){
-                    if asleep {asleep=false};respond(.jump)
-                }.frame(maxWidth:.infinity)
-            }.font(.caption2).buttonStyle(.bordered)
+            careControls
         case .reaction:
             if game.phase == .reactionWaiting || game.phase == .reactionReady {
                 Button {
@@ -175,6 +208,111 @@ struct HappyMacPlayground<Pet:View>: View {
                 }
             } else {startButton}
         }
+    }
+
+    private var careControls:some View {
+        VStack(spacing:6){
+            LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5){
+                ForEach([HMPCareAction.feed,.stretch,.play,.work,.rest,care.asleep ? .wake:.sleep]) { action in
+                    Button{beginCare(action)}label:{
+                        Label(action.title,systemImage:action.symbol).font(.caption2)
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                            .frame(maxWidth:.infinity,minHeight:31)
+                    }.buttonStyle(.bordered)
+                }
+            }
+            if care.fedPixels>0 {Text("Пиксельных угощений: \(care.fedPixels)").font(.caption2).foregroundStyle(.secondary)}
+            Button{showPresets.toggle()}label:{
+                HStack{Label("Сценарии",systemImage:"square.grid.2x2");Spacer();Image(systemName:showPresets ? "chevron.up":"chevron.down")}.font(.caption2.weight(.semibold))
+            }.buttonStyle(.plain)
+            if showPresets {
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:5),GridItem(.flexible(),spacing:5)],spacing:5){
+                    ForEach(HMPCarePreset.allCases){preset in
+                        Button{choosePreset(preset)}label:{
+                            Label(preset.title,systemImage:preset.symbol).font(.caption2)
+                                .lineLimit(1).minimumScaleFactor(0.65)
+                                .frame(maxWidth:.infinity,minHeight:31)
+                        }.buttonStyle(.bordered)
+                         .accessibilityAddTraits(care.preset==preset ? .isSelected:[])
+                    }
+                }
+            }
+            if let preset=care.preset {
+                Button("Копировать сценарий"){editingScenario=HMPUserScenario.copy(of:preset)}
+                    .font(.caption2).buttonStyle(.bordered)
+                if let route=preset.destination{
+                    Button(route == .timer ? "Открыть таймер":"Открыть инструменты"){
+                        openModule(route)
+                    }.font(.caption2).buttonStyle(.borderedProminent).tint(.gray)
+                    Text("Сценарий сам не запускает таймер или другие действия.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            customScenarioControls
+        }
+    }
+    private var scenarioStore:HMPScenarioStore?{try? HMPScenarioStore.decode(scenarioData)}
+    @ViewBuilder private var customScenarioControls:some View{
+        Button{showCustom.toggle()}label:{HStack{Label("Мои сценарии",systemImage:"list.bullet.rectangle");Spacer();Image(systemName:showCustom ? "chevron.up":"chevron.down")}.font(.caption2.weight(.semibold))}
+            .buttonStyle(.plain)
+        if showCustom{
+            if let store=scenarioStore{
+                Button("Новый сценарий"){
+                    editingScenario=HMPUserScenario(name:"",steps:[.init(kind:.petAction,value:HMPCareAction.greet.rawValue)])
+                }.buttonStyle(.bordered).font(.caption2).disabled(store.scenarios.count>=HMPScenarioStore.maxScenarios)
+                ForEach(Array(store.scenarios.enumerated()),id:\.element.id){i,item in
+                    VStack(alignment:.leading,spacing:3){
+                        Button(item.name){runner.cancel();_ = runner.start(item)}
+                            .buttonStyle(.borderedProminent).tint(.gray).font(.caption2)
+                        HStack{
+                            Button{moveScenario(item,-1)}label:{Image(systemName:"arrow.up")}.disabled(i==0)
+                            Button{moveScenario(item,1)}label:{Image(systemName:"arrow.down")}.disabled(i==store.scenarios.count-1)
+                            Spacer(minLength:0)
+                            Button{editingScenario=item}label:{Image(systemName:"pencil")}
+                            Button(role:.destructive){deleteScenario=item;showDeleteConfirmation=true}label:{Image(systemName:"trash")}
+                        }.font(.caption2).buttonStyle(.bordered)
+                    }.padding(3).overlay(Rectangle().stroke(.foreground.opacity(0.25),lineWidth:1))
+                }
+            }else{
+                Text("Не удалось прочитать сценарии. Сохранённые данные не изменены.").font(.caption2)
+            }
+            if !scenarioNotice.isEmpty{Text(scenarioNotice).font(.caption2).foregroundStyle(.secondary)}
+        }
+        if let scenario=runner.scenario{
+            VStack(alignment:.leading,spacing:4){
+                Text(scenario.name).font(.caption2.weight(.bold)).lineLimit(1)
+                if let next=runner.next {
+                    Text("Шаг \(runner.index+1)/\(scenario.steps.count): "+next.title).font(.caption2)
+                    Button(care.pending ? "Подожди":"Выполнить шаг"){executeScenarioStep()}.buttonStyle(.borderedProminent).tint(.gray).font(.caption2).disabled(care.pending)
+                    Button("Отмена"){runner.cancel();careTask?.cancel();care.cancel()}.font(.caption2)
+                }else{Text("Сценарий завершён").font(.caption2);Button("Закрыть"){runner.cancel()}.font(.caption2)}
+            }.padding(5).overlay(Rectangle().stroke(.foreground.opacity(0.3),lineWidth:1))
+        }
+    }
+    private func saveScenario(_ item:HMPUserScenario)->Bool{
+        guard var store=scenarioStore else{scenarioNotice="Сохранённые данные повреждены; не изменены.";return false}
+        do{try store.save(item);scenarioData=try store.encode();editingScenario=nil;scenarioNotice="Сохранено.";return true}
+        catch{scenarioNotice="Не удалось сохранить: проверь имя и шаги.";return false}
+    }
+    private func moveScenario(_ item:HMPUserScenario,_ delta:Int){
+        guard var store=scenarioStore else{return}
+        store.move(id:item.id,delta:delta)
+        if let data=try? store.encode(){scenarioData=data}
+    }
+    private func removeScenario(_ item:HMPUserScenario){
+        guard var store=scenarioStore else{return}
+        if runner.scenario?.id==item.id{runner.cancel()}
+        store.delete(id:item.id)
+        if let data=try? store.encode(){scenarioData=data;scenarioNotice="Сценарий удалён."}
+    }
+    private func executeScenarioStep(){
+        guard !care.pending,let step=runner.executeNext() else{return}
+        if let action=step.action{beginCare(action)}
+        else if let preset=step.preset{choosePreset(preset)}
+        else if let kind=step.timer{
+            let selected=chooseTimer(kind)
+            scenarioNotice=selected ? "Выбран режим таймера. Запуск — в таймере.":"Действующий таймер не изменён."
+            openModule(.timer)
+        }else if let module=step.module{openModule(module.route)}
     }
 
     private var startButton:some View {
@@ -231,23 +369,94 @@ struct HappyMacPlayground<Pet:View>: View {
     private func touchPet(){
         if game.mode == .reaction {game.reactionTap(now:now);if game.phase == .finished {readyTask?.cancel();readyTask=nil};return}
         guard game.mode == .care else{return}
-        if asleep {asleep=false;respond(.wave)} else {respond(.wave)}
+        beginCare(care.asleep ? .wake:.greet)
     }
-    private func toggleSleep(){
-        moodTask?.cancel();asleep.toggle()
-        game.setCareMood(asleep ? .sleep : .idle)
+    private func beginCare(_ action:HMPCareAction){
+        careTask?.cancel();dragMood=nil;dragX=0;dragY=0
+        let token=care.begin(action,now:now)
+        runCare(token)
     }
-    private func respond(_ mood:HMPMood){
-        moodTask?.cancel();game.setCareMood(mood)
-        if asleep{return}
-        moodTask=Task { @MainActor in
-            do{try await Task.sleep(nanoseconds:720_000_000)}catch{return}
-            guard !Task.isCancelled,!asleep else{return}
-            game.setCareMood(.idle)
+    private func choosePreset(_ preset:HMPCarePreset){
+        careTask?.cancel();dragMood=nil;dragX=0;dragY=0
+        let token=care.choose(preset,now:now)
+        runCare(token)
+    }
+    private func runCare(_ token:Int){
+        dropProgress=0
+        if care.mood == .eating && animateEffects{
+            withAnimation(.easeInOut(duration:0.65)){dropProgress=1}
+        }
+        guard care.pending else{return}
+        careTask=Task { @MainActor in
+            while !Task.isCancelled,game.mode == .care,scenePhase == .active {
+                guard let delay=care.advance(token:token,now:now) else{return}
+                do{try await Task.sleep(nanoseconds:UInt64(delay)*1_000_000)}catch{return}
+            }
         }
     }
-    private func cancelTasks(){readyTask?.cancel();readyTask=nil;moodTask?.cancel();moodTask=nil}
+    private func cancelTasks(){readyTask?.cancel();readyTask=nil;careTask?.cancel();careTask=nil}
     private func pause(){
-        cancelTasks();game.reset();asleep=false;dragX=0;dragY=0;dragMood=nil
+        cancelTasks();game.reset();care.cancel();runner.cancel();dragX=0;dragY=0;dragMood=nil;dropProgress=0
+    }
+}
+
+
+// MARK: - Local scenario editor; staging until explicit Save
+struct HMPScenarioEditor:View {
+    @State private var draft:HMPUserScenario
+    let onSave:(HMPUserScenario)->Bool
+    @State private var saveFailed=false
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection=HMPScenarioStep.choices[0].id
+    init(scenario:HMPUserScenario,onSave:@escaping(HMPUserScenario)->Bool){
+        _draft=State(initialValue:scenario);self.onSave=onSave
+    }
+    var body:some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("СЦЕНАРИЙ").font(.custom("GraphitePixelDisplay-Regular",size:15,relativeTo:.headline))
+                    TextField("Название",text:$draft.name)
+                        .onChange(of:draft.name){_,value in
+                            let cleaned=String(value.unicodeScalars.filter{!CharacterSet.controlCharacters.contains($0)})
+                            if cleaned.count>HMPUserScenario.maxNameCharacters{draft.name=String(cleaned.prefix(HMPUserScenario.maxNameCharacters))}
+                            else if cleaned != value{draft.name=cleaned}
+                        }
+                    Text("Шаги: \(draft.steps.count)/\(HMPUserScenario.maxSteps)").font(.caption2)
+                    ForEach(Array(draft.steps.enumerated()),id:\.offset){i,step in
+                        VStack(alignment:.leading,spacing:2){
+                            Text("\(i+1). "+step.title).font(.caption2)
+                            HStack{
+                                Button{move(i,-1)}label:{Image(systemName:"arrow.up")}.disabled(i==0)
+                                Button{move(i,1)}label:{Image(systemName:"arrow.down")}.disabled(i==draft.steps.count-1)
+                                Spacer(minLength:0)
+                                Button(role:.destructive){draft.steps.remove(at:i)}label:{Image(systemName:"minus.circle")}
+                            }.font(.caption).buttonStyle(.bordered)
+                        }.padding(4).overlay(Rectangle().stroke(.foreground.opacity(0.25),lineWidth:1))
+                    }
+                    Picker("Добавить шаг",selection:$selection){
+                        ForEach(HMPScenarioStep.choices){step in Text(step.title).tag(step.id)}
+                    }
+                    #if os(watchOS)
+                    .pickerStyle(.navigationLink)
+                    #else
+                    .pickerStyle(.menu)
+                    #endif
+                    Button("Добавить"){
+                        if let choice=HMPScenarioStep.choices.first(where:{$0.id==selection}),draft.steps.count<HMPUserScenario.maxSteps{draft.steps.append(choice)}
+                    }.buttonStyle(.bordered).disabled(draft.steps.count>=HMPUserScenario.maxSteps)
+                    Text("До 6 шагов. Переход в модуль или выбор таймера — только последний шаг. Каждый шаг выполняется вручную.").font(.caption2).foregroundStyle(.secondary)
+                    if !draft.valid {Text("Проверь имя и порядок шагов.").font(.caption2).foregroundStyle(.secondary)}
+                    if saveFailed{Text("Не удалось сохранить. Проверь лимит сценариев.").font(.caption2)}
+                    Button("Сохранить"){if draft.valid{saveFailed = !onSave(draft)}}.buttonStyle(.borderedProminent).tint(.gray).disabled(!draft.valid)
+                    Button("Отмена"){dismiss()}.buttonStyle(.plain)
+                }.padding(8)
+            }.navigationTitle("Сценарий")
+        }.preferredColorScheme(.dark)
+    }
+    private func move(_ from:Int,_ delta:Int){
+        let to=from+delta
+        guard draft.steps.indices.contains(from),draft.steps.indices.contains(to) else{return}
+        draft.steps.swapAt(from,to)
     }
 }

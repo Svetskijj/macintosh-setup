@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.18 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.19 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -129,3 +129,7 @@ silent replacement. Import retains both conflicting revisions and ignores
 repeated unchanged imports; malformed or oversized data remains unchanged.
 
 Expanded own Settings: searchable app-only palette/accessibility/pet/clock/navigation options and timer alerts, 10-field strictly validated preferences import/export with preview/apply and reset of only the visual preferences. No real permission changes, account data or cross-app preference writes. Verification: exact neutral SDK builds and synthetic Settings/Notes/route/clock/timer tests passed; actual signed iPhone0.18 independently confirmed installed, Watch last verified0.11. No real notes, preferences, permissions, widget placement or UI runtime tested.
+
+### 0.19 Virtual pet care and scenarios
+
+Eight local care actions, seven presets (Morning, Work, Focus, Break, Sport, Rest, Evening), and up to twenty custom scenarios of one to six explicit steps. The virtual care animations adapt the existing local art or generic fallback, not newly authored approved poses. Running a scenario only selects it; each step requires Execute. Safe own-module navigation or timer preset selection only at final step; active/paused timer never replaced; actual start remains in timer UI. Confirmed one-scenario deletion, no background, arbitrary URL/command, health activity, cross-device sync or automatic system actions. Synthetic tests and exact generic both SDK builds passed; physical iPhone 0.19 independently confirmed installed, Watch 0.11 last verified. No actual user scenario/prefs accessed and no physical UI tested.
