@@ -5,6 +5,7 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             ScrollView {
+                DeviceStatusStrip()
                 TimerView(model: model)
                     .preferredColorScheme(.dark)
             }

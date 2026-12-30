@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import Network
+import Combine
 #if os(macOS)
 import AppKit
 import Darwin
@@ -84,6 +85,7 @@ final class Monitor:ObservableObject {
     @Published var snapshot=StatusSnapshot()
     private let path=NWPathMonitor()
     private var timer:Timer?
+    private var cadence:TimeInterval=0
     #if os(macOS)
     private let sampler=CPUSampler()
     private var memorySource:DispatchSourceMemoryPressure?
@@ -116,7 +118,21 @@ final class Monitor:ObservableObject {
         memorySource=source;source.activate()
         #endif
         sample()
-        timer=Timer.scheduledTimer(withTimeInterval:5,repeats:true){[weak self]_ in self?.sample()}
+        #if os(macOS)
+        setCadence(NSApp.isActive ? 5:15)
+        #else
+        setCadence(5)
+        #endif
+    }
+    // One timer for the snapshot; subscribers update menus without their own polling.
+    func setCadence(_ interval:TimeInterval){
+        guard running else{return}
+        if cadence==interval && (interval==0 || timer?.isValid==true){return}
+        timer?.invalidate();timer=nil;cadence=interval
+        if interval>0 {
+            let t=Timer.scheduledTimer(withTimeInterval:interval,repeats:true){[weak self]_ in self?.sample()}
+            t.tolerance=min(2,interval*0.2);timer=t
+        }
     }
     func sample(){
         var s=snapshot
@@ -270,6 +286,9 @@ struct Metric:View{
     }
 }
 struct Dashboard:View {
+    #if !os(macOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var monitor=Monitor.shared
     #if os(macOS)
@@ -350,6 +369,9 @@ struct Dashboard:View {
         }.background(canvas.ignoresSafeArea()).preferredColorScheme(.light)
         .transaction{if reduceMotion{$0.animation=nil;$0.disablesAnimations=true}}
         .onAppear{monitor.start()}
+        #if !os(macOS)
+        .onChange(of:scenePhase){_,phase in if phase == .active {monitor.setCadence(5);monitor.sample()}else{monitor.setCadence(0)}}
+        #endif
         #if os(macOS)
         .frame(minWidth:450,minHeight:520)
         .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]){r in
@@ -395,12 +417,12 @@ func moleURL()->URL? {
     let u=URL(fileURLWithPath:"/Applications/Mole.app",isDirectory:true)
     return FileManager.default.fileExists(atPath:u.path) ? u:nil
 }
-final class AppDelegate:NSObject,NSApplicationDelegate {
+final class AppDelegate:NSObject,NSApplicationDelegate,NSMenuDelegate {
     private var item:NSStatusItem?
     private var cpuRow:NSMenuItem?
     private var diskRow:NSMenuItem?
     private var batteryRow:NSMenuItem?
-    private var timer:Timer?
+    private var statusSubscription:AnyCancellable?
     func applicationDidFinishLaunching(_ note:Notification){
         Monitor.shared.start()
         let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
@@ -419,17 +441,24 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         if moleURL() != nil{let m=NSMenuItem(title:"Открыть Mole",action:#selector(mole),keyEquivalent:"");m.target=self;menu.addItem(m)}
         menu.addItem(.separator())
         let quit=NSMenuItem(title:"Завершить System Care",action:#selector(terminate),keyEquivalent:"q");quit.target=self;menu.addItem(quit)
-        status.menu=menu
-        updateMenu();timer=Timer.scheduledTimer(withTimeInterval:5,repeats:true){[weak self]_ in self?.updateMenu()}
+        menu.delegate=self;status.menu=menu
+        statusSubscription=Monitor.shared.$snapshot.sink{[weak self] value in self?.updateMenu(value)}
+        Monitor.shared.setCadence(NSApp.isActive ? 5:15)
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
-    func updateMenu(){
-        let s=Monitor.shared.snapshot
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{Monitor.shared.setCadence(15);return false}
+    func applicationDidBecomeActive(_ notification:Notification){Monitor.shared.setCadence(5);Monitor.shared.sample()}
+    func applicationDidResignActive(_ notification:Notification){Monitor.shared.setCadence(15)}
+    func applicationDidHide(_ notification:Notification){Monitor.shared.setCadence(15)}
+    func menuWillOpen(_ menu:NSMenu){Monitor.shared.setCadence(5);Monitor.shared.sample()}
+    func menuDidClose(_ menu:NSMenu){Monitor.shared.setCadence(NSApp.isActive ? 5:15)}
+    func updateMenu(_ s:StatusSnapshot){
         let cpu=s.cpu.map{String(format:"%.0f%%",$0)} ?? "—"
-        item?.button?.title="CARE "+cpu
-        cpuRow?.title="CPU "+cpu
-        diskRow?.title="Диск свободно: "+gigabytes(s.diskFree)
-        batteryRow?.title="Батарея: "+(s.battery.map{String($0)+"%"} ?? "—")
+        let title="CARE "+cpu
+        if item?.button?.title != title{item?.button?.title=title}
+        let cpuText="CPU "+cpu,diskText="Диск свободно: "+gigabytes(s.diskFree),batteryText="Батарея: "+(s.battery.map{String($0)+"%"} ?? "—")
+        if cpuRow?.title != cpuText{cpuRow?.title=cpuText}
+        if diskRow?.title != diskText{diskRow?.title=diskText}
+        if batteryRow?.title != batteryText{batteryRow?.title=batteryText}
     }
     @objc func showDashboard(){
         NSApp.activate(ignoringOtherApps:true)
@@ -479,7 +508,7 @@ func syntheticTest(){
         if CommandLine.arguments.contains("--self-test"){syntheticTest();exit(0)}
         if CommandLine.arguments.contains("--status-json"){
             let m=Monitor()
-            m.sample();Thread.sleep(forTimeInterval:0.25);m.sample()
+            m.sample();for _ in 0..<4 {Thread.sleep(forTimeInterval:0.25);m.sample();if m.snapshot.cpu != nil{break}}
             if let data=try? JSONEncoder().encode(m.snapshot),let message=String(data:data,encoding:.utf8){print(message)}
             exit(0)
         }

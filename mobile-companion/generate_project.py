@@ -18,7 +18,7 @@ def config(name, settings):
     v=[obj(name+c,"XCBuildConfiguration",buildSettings={**settings,"SWIFT_OPTIMIZATION_LEVEL":"-Onone" if c=="Debug" else "-O"},name=c) for c in ["Debug","Release"]]
     return obj(name+"configs","XCConfigurationList",buildConfigurations=v,defaultConfigurationIsVisible=0,defaultConfigurationName="Release")
 def info(folder, ext=False, watch=False):
-    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.3","CFBundleVersion":"1"}
+    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.4","CFBundleVersion":"1"}
     if ext: base["NSExtension"]={"NSExtensionPointIdentifier":"com.apple.widgetkit-extension"}
     else:
         base["CFBundleURLTypes"]=[{"CFBundleURLSchemes":["macintoshwatch" if watch else "macintoshcompanion"]}]
@@ -26,9 +26,9 @@ def info(folder, ext=False, watch=False):
         else: base.update(NSSupportsLiveActivities=True, UILaunchScreen={})
     with open(P/folder/"Info.plist","wb") as f: plistlib.dump(base,f)
 targetdefs=[
-    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/LiveAttributes.swift"]),
+    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/LiveAttributes.swift"]),
     ("Macintosh Phone Widgets","PhoneWidgets","appex","ios",["PhoneWidgets/PhoneWidgets.swift","Shared/LiveAttributes.swift"]),
-    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift"]),
+    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift"]),
     ("Macintosh Watch Widgets","WatchWidgets","appex","watch",["WatchWidgets/WatchWidgets.swift"])
 ]
 files={}

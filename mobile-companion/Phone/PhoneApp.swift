@@ -13,6 +13,7 @@ import ActivityKit
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: 40, weight: .light))
                     .accessibilityHidden(true)
+                DeviceStatusStrip()
                 TimerView(model: model)
                 if activityUnavailable || !ActivityAuthorizationInfo().areActivitiesEnabled {
                     Text("Таймер работает. Live Activity недоступна на этом устройстве или отключена.")

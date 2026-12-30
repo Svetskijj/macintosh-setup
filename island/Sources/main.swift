@@ -8,16 +8,19 @@ import CoreAudio
 import Darwin
 
 // Only local date and public power-source APIs. No network, input monitoring or permissions.
-struct PowerStatus {
+enum PowerFeed:Equatable {case battery,external}
+struct PowerStatus:Equatable {
     let percent: Int?
     let charging: Bool
+    var feed:PowerFeed? = nil
+    var chargingKnown=false
     var compactText: String {
         guard let percent else { return "—%" }
         return "\(percent)%"
     }
     var explanation: String {
         guard let percent else { return "Заряд не определён" }
-        return charging ? "Зарядка · \(percent)%" : "Батарея · \(percent)%"
+        return charging ? "Зарядка · \(percent)%" : (feed == .external ? "От сети · \(percent)%" : "Батарея · \(percent)%")
     }
     static func sample() -> PowerStatus {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -31,8 +34,12 @@ struct PowerStatus {
                   maximum.doubleValue > 0 else { continue }
             let percent = Int((100 * current.doubleValue / maximum.doubleValue).rounded())
             guard (0...100).contains(percent) else { continue }
-            let charging = (description[kIOPSIsChargingKey as String] as? NSNumber)?.boolValue ?? false
-            return PowerStatus(percent: percent, charging: charging)
+            if let type=description[kIOPSTypeKey as String] as? String,type != (kIOPSInternalBatteryType as String) {continue}
+            let chargingValue=description[kIOPSIsChargingKey as String] as? NSNumber
+            let charging=chargingValue?.boolValue ?? false
+            let raw=description[kIOPSPowerSourceStateKey as String] as? String
+            let feed:PowerFeed? = raw == (kIOPSACPowerValue as String) ? .external : (raw == (kIOPSBatteryPowerValue as String) ? .battery:nil)
+            return PowerStatus(percent: percent, charging: charging,feed:feed,chargingKnown:chargingValue != nil)
         }
         return PowerStatus(percent: nil, charging: false)
     }
@@ -46,8 +53,8 @@ enum MusicRepeat:String {
     var next:MusicRepeat { switch self {case .off:return .all;case .all:return .one;case .one:return .off} }
     var label:String { switch self {case .off:return "Выкл";case .one:return "1";case .all:return "Все"} }
 }
-struct MusicReading {
-    enum Availability { case off, notRunning, waiting, playing, paused, stopped, denied, unavailable }
+struct MusicReading:Equatable {
+    enum Availability:Equatable { case off, notRunning, waiting, playing, paused, stopped, denied, unavailable }
     var availability: Availability
     var name = ""
     var artist = ""
@@ -193,11 +200,12 @@ enum NetworkState {
 }
 
 // Only the current default output device; no enumeration, address or audio capture.
-struct OutputAudio {
+struct OutputAudio:Equatable {
     let device: AudioDeviceID?
     let name: String
     let volume: Float?
     let adjustable: Bool
+    var muted:Bool? = nil
     static func volumeAddress() -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector:kAudioDevicePropertyVolumeScalar,mScope:kAudioDevicePropertyScopeOutput,mElement:kAudioObjectPropertyElementMain)
     }
@@ -208,21 +216,28 @@ struct OutputAudio {
         let result=AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),&address,0,nil,&size,&device)
         return result == noErr && device != AudioDeviceID(kAudioObjectUnknown) ? device : nil
     }
-    static func sample() -> OutputAudio {
+    static func sample(includeName:Bool=true,previous:OutputAudio?=nil) -> OutputAudio {
         guard let device=defaultOutput() else {
             return OutputAudio(device:nil,name:"Звуковой выход не определён",volume:nil,adjustable:false)
         }
         var nameAddress=AudioObjectPropertyAddress(mSelector:kAudioObjectPropertyName,mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
         var ref:Unmanaged<CFString>?
         var nameSize=UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        let nameResult=AudioObjectGetPropertyData(device,&nameAddress,0,nil,&nameSize,&ref)
-        let name=nameResult == noErr ? (ref?.takeRetainedValue() as String? ?? "Звуковой выход") : "Звуковой выход"
+        let name:String
+        if includeName,let previous,previous.device==device,previous.name != "Звуковой выход" {
+            name=previous.name
+        } else if includeName,AudioObjectGetPropertyData(device,&nameAddress,0,nil,&nameSize,&ref)==noErr {
+            name=ref?.takeRetainedValue() as String? ?? "Звуковой выход"
+        } else {name="Звуковой выход"}
         var address=volumeAddress()
         var scalar:Float32=0;var size=UInt32(MemoryLayout<Float32>.size)
         var canSet:DarwinBoolean=false
         let available=AudioObjectHasProperty(device,&address) && AudioObjectGetPropertyData(device,&address,0,nil,&size,&scalar) == noErr
         let settable=available && AudioObjectIsPropertySettable(device,&address,&canSet) == noErr && canSet.boolValue
-        return OutputAudio(device:device,name:name,volume:available ? max(0,min(1,scalar)) : nil,adjustable:settable)
+        var muteAddress=AudioObjectPropertyAddress(mSelector:kAudioDevicePropertyMute,mScope:kAudioDevicePropertyScopeOutput,mElement:kAudioObjectPropertyElementMain)
+        var mute:UInt32=0;var muteSize=UInt32(MemoryLayout<UInt32>.size)
+        let hasMute=AudioObjectHasProperty(device,&muteAddress) && AudioObjectGetPropertyData(device,&muteAddress,0,nil,&muteSize,&mute)==noErr
+        return OutputAudio(device:device,name:name,volume:available && scalar.isFinite ? max(0,min(1,scalar)) : nil,adjustable:settable,muted:hasMute ? mute != 0:nil)
     }
     // Called only by the explicit button. Refuse if output changed since display.
     static func apply(_ value:Double,to expected:AudioDeviceID?) -> Bool {
@@ -299,6 +314,42 @@ struct MusicRemote {
     }
 }
 
+// Aggregate public Mach host CPU counters; no per-process sampling or sudo.
+struct HostCPUTicks:Equatable {
+    let user:UInt32
+    let system:UInt32
+    let idle:UInt32
+    let nice:UInt32
+    static func sample()->HostCPUTicks? {
+        let host=mach_host_self()
+        defer{mach_port_deallocate(mach_task_self_,host)}
+        var info=host_cpu_load_info_data_t()
+        var count=mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size/MemoryLayout<integer_t>.size)
+        let result=withUnsafeMutablePointer(to:&info){ptr in
+            ptr.withMemoryRebound(to:integer_t.self,capacity:Int(count)){host_statistics(host,HOST_CPU_LOAD_INFO,$0,&count)}
+        }
+        guard result==KERN_SUCCESS else{return nil}
+        return HostCPUTicks(user:info.cpu_ticks.0,system:info.cpu_ticks.1,idle:info.cpu_ticks.2,nice:info.cpu_ticks.3)
+    }
+    static func percent(from a:HostCPUTicks,to b:HostCPUTicks)->Int? {
+        let busy=UInt64(b.user &- a.user)+UInt64(b.system &- a.system)+UInt64(b.nice &- a.nice)
+        let idle=UInt64(b.idle &- a.idle)
+        let total=busy+idle
+        guard total>0,total<1_000_000_000 else{return nil}
+        return Int((100*Double(busy)/Double(total)).rounded())
+    }
+}
+enum ThermalLabel {
+    static func text(_ state:ProcessInfo.ThermalState)->String {
+        switch state {
+        case .nominal:return "Норма"
+        case .fair:return "Повышенное"
+        case .serious:return "Высокое"
+        case .critical:return "Критическое"
+        @unknown default:return "Недоступно"
+        }
+    }
+}
 struct OptimizationMetrics {
     let loadOne:Double?
     let cores:Int
@@ -320,8 +371,64 @@ struct OptimizationMetrics {
     }
 }
 
-struct LocalIslandEvent: Identifiable { let id=UUID(); let when:Date; let text:String }
+struct IslandSignal:Equatable {
+    let key:String
+    let icon:String
+    let value:String?
+    let text:String
+}
+struct DisplayReading:Equatable {
+    let count:Int
+    let sizes:[String]
+    static func sample()->DisplayReading {
+        let screens=NSScreen.screens
+        // Aggregate dimensions only, no display IDs, names, or screen capture.
+        return DisplayReading(count:screens.count,sizes:screens.map {
+            "\(Int($0.frame.width.rounded()))x\(Int($0.frame.height.rounded()))@\($0.backingScaleFactor)"
+        }.sorted())
+    }
+}
+enum LocalEventDetector {
+    static func audio(_ old:OutputAudio,_ next:OutputAudio)->IslandSignal? {
+        guard let a=old.device,let b=next.device else{return nil}
+        if a != b {return IslandSignal(key:"route",icon:"speaker.wave.2",value:nil,text:"Звуковой выход изменён")}
+        if let m=old.muted,let n=next.muted,m != n {
+            return IslandSignal(key:"sound",icon:n ? "speaker.slash.fill":"speaker.wave.2.fill",value:nil,text:n ? "Звук выключен":"Звук включён")
+        }
+        if let o=old.volume,let n=next.volume,o.isFinite,n.isFinite {
+            let from=Int((max(0,min(1,o))*100).rounded()),to=Int((max(0,min(1,n))*100).rounded())
+            guard from != to else{return nil}
+            return IslandSignal(key:"sound",icon:next.muted == true ? "speaker.slash.fill":"speaker.wave.2.fill",value:"\(to)%",text:"Громкость · \(to)%")
+        }
+        return nil
+    }
+    static func power(_ old:PowerStatus,_ next:PowerStatus)->IslandSignal? {
+        let value=next.percent.map{"\($0)%"}
+        if let a=old.feed,let b=next.feed,a != b {
+            return IslandSignal(key:"power",icon:b == .external ? "bolt.fill":"battery.75percent",value:value,text:b == .external ? "Питание подключено":"Питание от батареи")
+        }
+        if old.chargingKnown,next.chargingKnown,old.percent != nil,next.percent != nil,old.feed == next.feed,old.charging != next.charging {
+            return IslandSignal(key:"power",icon:next.charging ? "bolt.fill":"battery.100percent",value:value,text:next.charging ? "Зарядка началась":"Зарядка приостановлена")
+        }
+        return nil
+    }
+    static func network(_ old:NetworkState,_ next:NetworkState)->IslandSignal? {
+        guard old != .unknown,next != .unknown,old != next else{return nil}
+        return IslandSignal(key:"network",icon:next == .connected ? "wifi":"wifi.slash",value:nil,text:next.label)
+    }
+    static func display(_ old:DisplayReading,_ next:DisplayReading)->IslandSignal? {
+        guard old.count>0,next.count>0,old != next else{return nil}
+        let text=next.count>old.count ? "Дисплей подключён" : (next.count<old.count ? "Дисплей отключён":"Размер экрана изменён")
+        return IslandSignal(key:"display",icon:"display",value:"\(next.count)",text:text+" · \(next.count)")
+    }
+}
+struct LocalIslandEvent: Identifiable { let id=UUID(); let when:Date; let text:String;let key:String }
 enum LiveActivity { case event,timer,music,idle }
+enum HoverPolicy {
+    static func inside(signal:Bool,actual:Bool?)->Bool {actual ?? signal}
+    static func mayCollapse(pinned:Bool,seeking:Bool,inside:Bool)->Bool {!pinned && !seeking && !inside}
+    static func mayExpand(inside:Bool,suppressed:Bool)->Bool {inside && !suppressed}
+}
 enum QuickAction {case wb,health,studio,monitor,systemCare}
 enum QuickAppLocation {
     static func root(documents: URL?, islandBundle: URL) -> URL? {
@@ -342,6 +449,9 @@ enum QuickAppLocation {
 final class IslandState: ObservableObject {
     @Published var now = Date()
     @Published var battery = PowerStatus.sample()
+    @Published private(set) var cpuPercent:Int?=nil
+    @Published private(set) var thermalState=ProcessInfo.processInfo.thermalState
+    private var lastCPUTicks:HostCPUTicks?
     @Published var expanded = false
     @Published var notchAttached=false
     @Published var sideClock = true {
@@ -365,8 +475,16 @@ final class IslandState: ObservableObject {
     @Published var metrics:OptimizationMetrics? = nil
     private var lastMetrics=Date.distantPast
     @Published var eventText=""
+    @Published var eventIcon="sparkle"
+    @Published var eventValue:String?=nil
     @Published var eventPulse=false
     private var eventToken=0
+    private var pulseToken=0
+    private var visibleEventKey:String?=nil
+    private var lastKnownNetwork:NetworkState?=nil
+    private var displayReading:DisplayReading?=nil
+    private var lastAudioSample=Date.distantPast
+    private var volumeDirty=false
     @Published var output=OutputAudio(device:nil,name:"Звуковой выход",volume:nil,adjustable:false)
     @Published var volumeDraft:Double=0.5
     @Published var network: NetworkState = .unknown
@@ -378,9 +496,10 @@ final class IslandState: ObservableObject {
     private var musicObservedAt=Date()
     @Published private(set) var rhythmEnabled=false
     @Published private(set) var rhythmOn=false
-    @Published private(set) var rhythmLevel:Double=0
+    // High-frequency energy presentation has its own observation channel.
+    // The clock, calendar, compact capsule and side clock don't redraw for every audio tick.
+    let rhythmVisual=RhythmVisualModel()
     @Published private(set) var rhythmSignal=false
-    @Published private(set) var rhythmHistory=RetroEnergyHistory()
     @Published private(set) var rhythmStatus="Выключено"
     private var rhythmController:Any?
     private var rhythmScalar:RhythmScalar?
@@ -404,6 +523,9 @@ final class IslandState: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private var expandWork: DispatchWorkItem?
     private var hovering = false
+    private var hoverPoll:Timer?
+    private var suppressHoverUntilExit=false
+    var pointerInside: (() -> Bool)?
     private var timer: Timer?
     private var collapseWork: DispatchWorkItem?
     private var lastPowerSample = Date()
@@ -423,21 +545,27 @@ final class IslandState: ObservableObject {
             self.rhythmStatus="Авто · ожидание Музыки"
         }
         if startClock {
+            lastCPUTicks=HostCPUTicks.sample()
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 let oldFocus=self.focusRunning
                 self.now = Date()
-                if oldFocus && !self.focusRunning {self.signal("Таймер завершён")}
+                if oldFocus && !self.focusRunning {self.signal("Таймер завершён",key:"timer",icon:"timer",value:"00:00")}
+                if self.now.timeIntervalSince(self.lastAudioSample)>=1 {
+                    self.lastAudioSample=self.now
+                    self.observeAudio(OutputAudio.sample(includeName:self.showMusic,previous:self.output))
+                }
                 if self.rhythmEnabled {self.checkRhythm()}
                 if self.expanded && self.showOptimization && self.now.timeIntervalSince(self.lastMetrics)>=10 {self.lastMetrics=self.now;self.metrics=OptimizationMetrics.sample()}
                 if self.showMusic && self.now.timeIntervalSince(self.lastMusicSample) >= ((self.expanded || self.rhythmEnabled) ? 2 : 4) {
                     self.refreshMusic()
                 }
-                if self.now.timeIntervalSince(self.lastPowerSample) >= 30 {
+                if self.now.timeIntervalSince(self.lastPowerSample) >= 5 {
                     self.lastPowerSample = self.now
                     let next=PowerStatus.sample()
-                    if self.battery.percent != nil && next.percent != nil && self.battery.charging != next.charging {self.signal(next.charging ? "Зарядка подключена" : "Зарядка отключена")}
-                    self.battery = next
+                    if let event=LocalEventDetector.power(self.battery,next){self.signal(event)}
+                    if self.battery != next {self.battery=next}
+                    self.sampleCompactMetrics()
                 }
             }
             RunLoop.main.add(t, forMode: .common)
@@ -445,13 +573,20 @@ final class IslandState: ObservableObject {
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in
                 let state = NetworkState.from(path.status)
-                DispatchQueue.main.async { guard let self else{return}; if self.network != .unknown && self.network != state {self.signal(state.label)}; self.network=state }
+                DispatchQueue.main.async {
+                    guard let self else{return}
+                    if state != .unknown {
+                        if let previous=self.lastKnownNetwork,let event=LocalEventDetector.network(previous,state){self.signal(event)}
+                        self.lastKnownNetwork=state
+                    }
+                    if self.network != state {self.network=state}
+                }
             }
             monitor.start(queue:DispatchQueue(label:"local.macintosh.island.network-status"))
             pathMonitor = monitor
         }
     }
-    deinit { timer?.invalidate(); expandWork?.cancel(); collapseWork?.cancel(); pathMonitor?.cancel(); rhythmTimer?.invalidate() }
+    deinit { timer?.invalidate(); hoverPoll?.invalidate(); expandWork?.cancel(); collapseWork?.cancel(); pathMonitor?.cancel(); rhythmTimer?.invalidate() }
     func setRhythm(_ on:Bool) {
         if !on {stopRhythm();return}
         guard showMusic else{rhythmStatus="Сначала включите показ музыки";return}
@@ -474,13 +609,8 @@ final class IslandState: ObservableObject {
             let t=Timer(timeInterval:0.1,repeats:true){[weak self] _ in
                 guard let self,self.rhythmOn else{return}
                 let pair=scalar.snapshot(now:CACurrentMediaTime())
-                self.rhythmLevel=pair.0
+                self.rhythmVisual.update(level:pair.0,signal:pair.1)
                 if self.rhythmSignal != pair.1 {self.rhythmSignal=pair.1}
-                if pair.1 {
-                    self.rhythmHistory.append(pair.0)
-                } else if !self.rhythmHistory.values.isEmpty {
-                    self.rhythmHistory.clear()
-                }
                 let status=pair.1 ? "Реакция на энергию сигнала" : "Нет сигнала"
                 if status != self.rhythmStatus {self.rhythmStatus=status}
                 if pair.1,!self.rhythmConsentRemembered {
@@ -502,7 +632,7 @@ final class IslandState: ObservableObject {
         suspendRhythm()
     }
     private func suspendRhythm(){
-        rhythmGeneration+=1;rhythmOn=false;rhythmLevel=0;rhythmSignal=false;rhythmHistory.clear()
+        rhythmGeneration+=1;rhythmOn=false;rhythmVisual.clear();rhythmSignal=false
         rhythmTimer?.invalidate();rhythmTimer=nil;rhythmScalar=nil
         if #available(macOS 14.2,*),let coordinator=rhythmController as? MusicRhythmCoordinator {coordinator.request(false){_,_ in}}
     }
@@ -531,26 +661,62 @@ final class IslandState: ObservableObject {
             }
         }
     }
-    func signal(_ text:String) {
-        if history.first?.text != text || Date().timeIntervalSince(history.first?.when ?? .distantPast)>1 {
-            history.insert(LocalIslandEvent(when:Date(),text:text),at:0)
+    func signal(_ text:String,key:String="generic",icon:String="sparkle",value:String?=nil) {
+        signal(IslandSignal(key:key,icon:icon,value:value,text:text))
+    }
+    func signal(_ event:IslandSignal) {
+        let now=Date()
+        if let first=history.first,first.key==event.key,now.timeIntervalSince(first.when)<2 {
+            history[0]=LocalIslandEvent(when:now,text:event.text,key:event.key)
+        } else {
+            history.insert(LocalIslandEvent(when:now,text:event.text,key:event.key),at:0)
             if history.count>8 {history.removeLast(history.count-8)}
         }
-        eventToken += 1; let token=eventToken
-        eventText=text
-        eventPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.55) { [weak self] in if self?.eventToken==token {self?.eventPulse=false} }
-        DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in if self?.eventToken==token {self?.eventText=""} }
+        let shouldPulse=eventText.isEmpty || visibleEventKey != event.key
+        eventToken+=1;let token=eventToken
+        visibleEventKey=event.key;eventText=event.text;eventIcon=event.icon;eventValue=event.value
+        if shouldPulse && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            pulseToken+=1;let pulse=pulseToken
+            eventPulse=true
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.55){[weak self] in if self?.pulseToken==pulse {self?.eventPulse=false}}
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self] in
+            if self?.eventToken==token{self?.eventText="";self?.eventValue=nil;self?.visibleEventKey=nil}
+        }
+    }
+    func sampleCompactMetrics(){
+        let next=HostCPUTicks.sample()
+        let value=lastCPUTicks.flatMap{prior in next.flatMap{HostCPUTicks.percent(from:prior,to:$0)}}
+        lastCPUTicks=next
+        if cpuPercent != value {cpuPercent=value}
+        let thermal=ProcessInfo.processInfo.thermalState
+        if thermalState != thermal {thermalState=thermal}
+    }
+    func openMusicControls(){
+        cancelExpansion();cancelCollapse();stopHoverPoll();suppressHoverUntilExit=false
+        showHistory=false;showOptimization=false
+        pinned=true;expanded=true
+    }
+    func observeAudio(_ next:OutputAudio){
+        if let event=LocalEventDetector.audio(output,next){signal(event)}
+        if output.device != next.device {volumeDirty=false}
+        if !volumeDirty,let volume=next.volume,volumeDraft != Double(volume) {volumeDraft=Double(volume)}
+        if output != next {output=next}
+    }
+    func stageVolume(_ value:Double){volumeDraft=value;volumeDirty=true}
+    func observeDisplay(_ next:DisplayReading){
+        if let prior=displayReading,let event=LocalEventDetector.display(prior,next){signal(event)}
+        displayReading=next
     }
     func refreshMusic() {
         guard showMusic else {return}
         lastMusicSample=Date()
-        let current=OutputAudio.sample()
-        if output.device != current.device {volumeDraft=Double(current.volume ?? 0.5);if output.device != nil {signal("Звуковой выход изменился")}}
-        output=current
+        // Default audio status already has an independent 1 Hz observer.
         guard !musicDenied, !musicQuerying, !commandPending else{return}
         guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.Music").isEmpty else {
-            music = MusicReading(availability:.notRunning); cancelSeek(); return
+            if music.availability != .notRunning {music = MusicReading(availability:.notRunning)}
+            if seeking {cancelSeek()}
+            return
         }
         musicQuerying = true
         let generation = musicGeneration
@@ -561,9 +727,10 @@ final class IslandState: ObservableObject {
                 self.musicQuerying = false
                 guard self.showMusic && self.musicGeneration == generation else { return }
                 self.musicDenied = result.availability == .denied
-                if self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label)}
+                if self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label,key:"music",icon:result.playing ? "music.note":"pause.fill")}
                 if self.seeking,let snapshot=self.seekSnapshot,!snapshot.sameTrack(as:result) {self.cancelSeek();self.signal("Трек изменился: перемотка отменена")}
-                self.music = result;self.musicObservedAt=Date()
+                if self.music != result {self.music=result}
+                self.musicObservedAt=Date()
             }
         }
     }
@@ -633,54 +800,97 @@ final class IslandState: ObservableObject {
     }
     func applyVolume() {
         guard showMusic,output.adjustable else{return}
-        signal(OutputAudio.apply(volumeDraft,to:output.device) ? "Громкость задана" : "Выход изменился или недоступен")
-        let current=OutputAudio.sample();output=current;volumeDraft=Double(current.volume ?? 0.5)
+        let applied=OutputAudio.apply(volumeDraft,to:output.device)
+        volumeDirty=false
+        let current=OutputAudio.sample(previous:output)
+        observeAudio(current)
+        if !applied {signal("Выход изменился или недоступен",key:"route",icon:"speaker.slash")}
     }
-    func time(seconds: Bool = false) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = seconds ? "HH:mm:ss" : "HH:mm"
-        return f.string(from: now)
+    // Shared formatters used on the main run loop, avoiding allocation on redraw.
+    private static func makeFormatter(_ pattern:String)->DateFormatter {
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"ru_RU");f.timeZone = .autoupdatingCurrent
+        f.dateFormat=pattern
+        return f
     }
-    func dateLabel() -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = "EEEE, d MMMM"
-        return f.string(from: now)
+    private static let clockFormatter=makeFormatter("HH:mm")
+    private static let secondFormatter=makeFormatter("HH:mm:ss")
+    private static let dayFormatter=makeFormatter("EEEE, d MMMM")
+    private static let shortFormatter=makeFormatter("d MMM")
+    private static let compactDateFormatter=makeFormatter("dd.MM")
+    private var cachedDay:Date?
+    private var cachedWeek:[Date]=[]
+    func time(seconds: Bool = false) -> String {(seconds ? Self.secondFormatter:Self.clockFormatter).string(from:now)}
+    func dateLabel() -> String {Self.dayFormatter.string(from:now)}
+    func shortDate() -> String {Self.shortFormatter.string(from:now)}
+    func compactDate() -> String {Self.compactDateFormatter.string(from:now)}
+    private func pointerIsInside()->Bool {HoverPolicy.inside(signal:hovering,actual:pointerInside?())}
+    private func cancelCollapse(){collapseWork?.cancel();collapseWork=nil}
+    private func cancelExpansion(){expandWork?.cancel();expandWork=nil}
+    private func stopHoverPoll(){hoverPoll?.invalidate();hoverPoll=nil}
+    private func startHoverPoll(){
+        guard pointerInside != nil,hoverPoll==nil else{return}
+        let t=Timer(timeInterval:0.20,repeats:true){[weak self] _ in self?.checkHover()}
+        RunLoop.main.add(t,forMode:.common);hoverPoll=t
     }
-    func shortDate() -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = "d MMM"
-        return f.string(from: now)
+    private func checkHover(){
+        let inside=pointerIsInside()
+        if suppressHoverUntilExit {
+            if !inside {suppressHoverUntilExit=false;hovering=false;stopHoverPoll()}
+            return
+        }
+        guard expanded,!pinned else{stopHoverPoll();return}
+        if inside || seeking {cancelCollapse()} else {scheduleCollapse()}
     }
-    func hover(_ inside: Bool) {
-        // Only local SwiftUI hover, with hysteresis to avoid resize oscillation.
-        expandWork?.cancel(); collapseWork?.cancel()
-        hovering = inside
-        if inside && !expanded {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.hovering else { return }
-                self.expanded = true
-            }
-            expandWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now()+0.12, execute: work)
-        } else if !inside && !pinned && !seeking {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.hovering && !self.pinned && !self.seeking else { return }
-                self.expanded = false
-            }
-            collapseWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now()+0.28, execute: work)
+    private func scheduleCollapse(){
+        guard expanded,!pinned,!seeking,collapseWork==nil else{return}
+        let work=DispatchWorkItem{[weak self] in
+            guard let self else{return}
+            self.collapseWork=nil
+            guard HoverPolicy.mayCollapse(pinned:self.pinned,seeking:self.seeking,inside:self.pointerIsInside()) else{return}
+            self.expanded=false;self.hovering=false;self.stopHoverPoll()
+        }
+        collapseWork=work
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.38,execute:work)
+    }
+    func hover(_ inside:Bool) {
+        hovering=inside
+        // Animated SwiftUI hit regions can emit a spurious exit; use the actual
+        // pointer against this app's own current/target frame before collapsing.
+        if suppressHoverUntilExit {
+            if !pointerIsInside(){suppressHoverUntilExit=false;stopHoverPoll()}
+            else{startHoverPoll()}
+            return
+        }
+        if inside || pointerIsInside() {
+            cancelCollapse()
+            if !expanded,expandWork==nil {
+                let work=DispatchWorkItem{[weak self] in
+                    guard let self else{return}
+                    self.expandWork=nil
+                    guard HoverPolicy.mayExpand(inside:self.pointerIsInside(),suppressed:self.suppressHoverUntilExit) else{return}
+                    self.expanded=true;self.startHoverPoll()
+                }
+                expandWork=work
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.12,execute:work)
+            } else if expanded && !pinned {startHoverPoll()}
+        } else {
+            cancelExpansion()
+            if expanded && !pinned {scheduleCollapse();startHoverPoll()}
         }
     }
-    func togglePin() {
-        expandWork?.cancel(); collapseWork?.cancel()
+    func togglePin(){
+        cancelExpansion();cancelCollapse();suppressHoverUntilExit=false
         pinned.toggle()
-        expanded = pinned || hovering
+        expanded=pinned || pointerIsInside()
+        if expanded && !pinned {startHoverPoll()} else {stopHoverPoll()}
     }
-    func collapse() {
-        expandWork?.cancel(); collapseWork?.cancel()
-        hovering = false
-        pinned = false
-        expanded = false
+    func collapse(){
+        cancelExpansion();cancelCollapse()
+        let inside=pointerIsInside()
+        hovering=false;pinned=false;expanded=false
+        suppressHoverUntilExit=inside
+        if inside {startHoverPoll()} else {stopHoverPoll()}
     }
     var focusSeconds: Int {
         guard let focusDeadline else { return 300 }
@@ -691,8 +901,8 @@ final class IslandState: ObservableObject {
     var focusText: String { String(format:"%02d:%02d", focusSeconds/60, focusSeconds%60) }
     func toggleFocus() {
         now = Date()
-        if focusRunning { focusDeadline = nil;signal("Таймер остановлен") }
-        else { focusDeadline = now.addingTimeInterval(300);signal("Таймер запущен") }
+        if focusRunning { focusDeadline = nil;signal("Таймер остановлен",key:"timer",icon:"timer") }
+        else { focusDeadline = now.addingTimeInterval(300);signal("Таймер запущен",key:"timer",icon:"timer",value:"05:00") }
     }
     var liveActivity:LiveActivity {
         if !eventText.isEmpty {return .event}
@@ -717,7 +927,7 @@ final class IslandState: ObservableObject {
     }
     var activityIcon:String {
         switch liveActivity {
-        case .event:return "sparkle"
+        case .event:return eventIcon
         case .timer:return "timer"
         case .music:return "music.note"
         case .idle:return "clock"
@@ -735,9 +945,12 @@ final class IslandState: ObservableObject {
     func week() -> [Date] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
+        if cachedDay==today,!cachedWeek.isEmpty{return cachedWeek}
         let mondayOffset = (cal.component(.weekday, from: today)+5)%7
         guard let monday = cal.date(byAdding: .day, value: -mondayOffset, to: today) else { return [today] }
-        return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: monday) }
+        cachedDay=today
+        cachedWeek=(0..<7).compactMap {cal.date(byAdding:.day,value:$0,to:monday)}
+        return cachedWeek
     }
 }
 
@@ -789,12 +1002,32 @@ struct TinyBattery: View {
         }.accessibilityLabel(power.explanation)
     }
 }
-struct WeekStrip: View {
-    @ObservedObject var state: IslandState
+struct CompactCPU:View {
+    let percent:Int?
+    let thermal:ProcessInfo.ThermalState
+    var showThermal:Bool=true
+    var body:some View {
+        HStack(spacing:3) {
+            Image(systemName:"cpu").font(.system(size:10,weight:.medium))
+            Text(percent.map{"\($0)%"} ?? "—%").font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit()
+            if showThermal {
+                Image(systemName:"thermometer.medium").font(.system(size:9,weight:.medium))
+                    .opacity(thermal == .nominal ? 0.48:1)
+                    .help("Тепловое состояние: "+ThermalLabel.text(thermal)+" · не обороты вентилятора")
+                    .accessibilityLabel("Тепловое состояние: "+ThermalLabel.text(thermal))
+            }
+        }.foregroundStyle(ash).fixedSize(horizontal:true,vertical:false)
+         .help("Средняя загрузка CPU за последние ~5 секунд; тепловое состояние системы, не RPM")
+         .accessibilityLabel("CPU "+(percent.map{"\($0)%"} ?? "не определено")+", тепловое состояние "+ThermalLabel.text(thermal))
+    }
+}
+struct WeekStrip: View,Equatable {
+    let week:[Date]
+    let day:Date
     var body: some View {
         HStack(spacing: 5) {
-            ForEach(state.week(), id: \.self) { date in
-                let today = Calendar.current.isDate(date, inSameDayAs: state.now)
+            ForEach(week,id:\.self) {date in
+                let today=Calendar.current.isDate(date,inSameDayAs:day)
                 VStack(spacing: 2) {
                     Text(date.formatted(.dateTime.locale(Locale(identifier:"ru_RU")).weekday(.abbreviated)))
                         .font(.system(size: 8, weight: .medium, design:.monospaced))
@@ -826,12 +1059,37 @@ struct RetroEnergyHistory:Equatable {
         return CGFloat(max(1,Int((v*7).rounded()))*2)
     }
 }
-struct RetroEnergyBars:View {
+struct RhythmVisualFrame:Equatable {
     let history:RetroEnergyHistory
+    let level:Double
+    var heights:[CGFloat] {history.padded.map{RetroEnergyHistory.height($0)}}
+}
+final class RhythmVisualModel:ObservableObject {
+    @Published private(set) var frame=RhythmVisualFrame(history:RetroEnergyHistory(),level:0)
+    private var history=RetroEnergyHistory()
+    // Single publication; if the pixel heights and rounded meter did not
+    // change, keep the current view instead of issuing a redundant redraw.
+    func update(level:Double,signal:Bool) {
+        guard signal else{clear();return}
+        history.append(level)
+        let next=RhythmVisualFrame(history:history,level:(RetroEnergyHistory.clamp(level)*100).rounded()/100)
+        if frame.heights != next.heights || frame.level != next.level {frame=next}
+    }
+    func clear(){
+        history.clear()
+        if !frame.history.values.isEmpty || frame.level != 0 {frame=RhythmVisualFrame(history:RetroEnergyHistory(),level:0)}
+    }
+}
+struct RhythmMeterView:View {
+    @ObservedObject var visual:RhythmVisualModel
+    var body:some View {ProgressView(value:visual.frame.level).tint(silver).frame(width:55).accessibilityLabel("Энергия сигнала")}
+}
+struct RetroEnergyBars:View {
+    @ObservedObject var visual:RhythmVisualModel
     let reduceMotion:Bool
     var body:some View {
         HStack(alignment:.center,spacing:3) {
-            ForEach(Array(history.padded.enumerated()),id:\.offset){item in
+            ForEach(Array(visual.frame.history.padded.enumerated()),id:\.offset){item in
                 let h=RetroEnergyHistory.height(item.element)
                 ZStack {
                     if h>0 {
@@ -841,7 +1099,7 @@ struct RetroEnergyBars:View {
                 }.frame(width:4,height:15)
             }
         }.frame(width:142,height:15)
-         .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:history)
+         .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:visual.frame.heights)
          .accessibilityLabel("Пиксельный индикатор недавней энергии сигнала Музыки")
     }
 }
@@ -875,7 +1133,7 @@ struct IslandView: View {
         VStack(spacing:0) {
             capsule
             if state.rhythmSignal {
-                RetroEnergyBars(history:state.rhythmHistory,reduceMotion:reduceMotion)
+                RetroEnergyBars(visual:state.rhythmVisual,reduceMotion:reduceMotion)
                     .padding(.top,2).padding(.bottom,1)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -886,17 +1144,20 @@ struct IslandView: View {
     }
     @ViewBuilder private var capsule:some View {
         if state.notchAttached && !state.expanded && state.liveActivity == .idle {
-            Button(action:state.togglePin) {
-                HStack(spacing:5) {
-                    PixelFace().frame(width:13,height:13)
-                    Image(systemName:"chevron.down").font(.system(size:8,weight:.semibold))
-                }.foregroundStyle(silver)
-                 .frame(maxWidth:.infinity,maxHeight:.infinity)
-                 .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-             .help("Раскрыть Macintosh Island")
-             .accessibilityLabel("Раскрыть Macintosh Island, "+state.time())
-             .background(Color.black,in:IslandShell(attached:true,expanded:false))
+            HStack(spacing:5) {
+                Button(action:state.togglePin) {
+                    HStack(spacing:4) {
+                        PixelFace().frame(width:13,height:13)
+                        Text(state.compactDate()+" "+state.time()).font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit().fixedSize()
+                    }.foregroundStyle(silver).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Раскрыть Macintosh Island")
+                 .accessibilityLabel("Раскрыть Macintosh Island, "+state.compactDate()+" "+state.time())
+                CompactCPU(percent:state.cpuPercent,thermal:state.thermalState)
+                TinyBattery(power:state.battery)
+                Button(action:state.openMusicControls){Image(systemName:"music.note").font(.system(size:12,weight:.semibold)).frame(width:17,height:20)}
+                    .buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
+            }.padding(.horizontal,6).frame(maxWidth:.infinity,maxHeight:.infinity)
+             .foregroundStyle(silver).background(Color.black,in:IslandShell(attached:true,expanded:false))
              .clipShape(IslandShell(attached:true,expanded:false))
         } else {
         VStack(spacing: 9) {
@@ -910,18 +1171,28 @@ struct IslandView: View {
                             Image(systemName:state.activityIcon).font(.system(size:12))
                             if state.liveActivity == .music || state.liveActivity == .timer {
                                 Text(state.activityLabel).font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth:128,alignment:.leading)
-                            } else {
-                                Text(state.time()).font(.system(size:12,weight:.semibold,design:.monospaced)).monospacedDigit()
+                            } else if let value=state.eventValue {
+                                Text(value).font(.system(size:12,weight:.semibold,design:.monospaced)).monospacedDigit()
                             }
                         } else {
                             Text(state.time()).font(.system(size:15,weight:.bold,design:.monospaced)).monospacedDigit()
                         }
-                        if state.expanded { Text(state.shortDate()).font(.system(size: 10, weight: .medium, design:.monospaced)).foregroundStyle(ash) }
+                        if state.expanded {
+                            Text(state.shortDate()).font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(ash)
+                        } else {
+                            Text(state.liveActivity == .idle ? state.compactDate() : state.compactDate()+" "+state.time())
+                                .font(.system(size:9,weight:.medium,design:.monospaced)).monospacedDigit().foregroundStyle(ash).fixedSize(horizontal:true,vertical:false).layoutPriority(1)
+                        }
                     }
                 }.buttonStyle(.plain)
                  .accessibilityLabel((state.pinned ? "Открепить панель" : "Раскрыть панель") + (state.liveActivity == .idle ? "" : ": "+state.activityLabel))
                  .help(state.liveActivity == .idle ? "Нажмите, чтобы раскрыть / открепить" : state.activityLabel+" · Нажмите для подробностей")
                 Spacer(minLength: 2)
+                if !state.expanded {
+                    CompactCPU(percent:state.cpuPercent,thermal:state.thermalState,showThermal:false)
+                    Button(action:state.openMusicControls){Image(systemName:"music.note").font(.system(size:11,weight:.semibold)).frame(width:16,height:19)}
+                        .buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
+                }
                 TinyBattery(power: state.battery)
                 Button { state.expanded ? state.collapse() : state.togglePin() } label: {
                     Image(systemName: state.expanded ? "chevron.up" : "chevron.down")
@@ -948,6 +1219,7 @@ struct IslandView: View {
                         Text(state.dateLabel()).font(.system(size: 11, weight:.semibold, design:.monospaced))
                         Text(state.battery.explanation).font(.system(size: 10, design:.monospaced)).foregroundStyle(ash)
                         Text(state.network.label).font(.system(size: 9, design:.monospaced)).foregroundStyle(ash)
+                        CompactCPU(percent:state.cpuPercent,thermal:state.thermalState)
                     }
                     Spacer()
                     Text(state.time(seconds:true)).font(.system(size: 18, weight:.medium, design:.monospaced))
@@ -979,6 +1251,9 @@ struct IslandView: View {
                     VStack(alignment:.leading,spacing:6) {
                         Text("ПОКАЗАТЕЛИ • БЕЗ ОЧИСТКИ").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
                         if let m=state.metrics {
+                            HStack {Text("CPU за ~5 с");Spacer();Text(state.cpuPercent.map{"\($0)%"} ?? "—")}
+                            HStack {Text("Тепловой статус");Spacer();Text(ThermalLabel.text(state.thermalState))}
+                                .help("Обороты вентилятора RPM публично не доступны; показан реальный тепловой статус")
                             HStack {Text("Нагрузка 1 мин");Spacer();Text(m.loadLabel)}
                             HStack {Text("Физическая память");Spacer();Text(m.memoryLabel)}
                             HStack {Text("Доступно на диске");Spacer();Text(m.storageLabel)}
@@ -990,7 +1265,7 @@ struct IslandView: View {
                         }.controlSize(.small)
                     }.font(.system(size:10,design:.monospaced)).padding(8).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
                 } else {
-                WeekStrip(state: state)
+                WeekStrip(week:state.week(),day:Calendar.current.startOfDay(for:state.now)).equatable()
                 HStack(spacing: 8) {
                     Image(systemName:"timer").font(.system(size:12)).foregroundStyle(ash).accessibilityLabel("Таймер")
                     Text(state.focusText).font(.system(size: 13, weight:.semibold, design:.monospaced)).monospacedDigit()
@@ -1042,7 +1317,7 @@ struct IslandView: View {
                         Text(state.output.name).font(.system(size:9,design:.monospaced)).lineLimit(1).foregroundStyle(ash)
                         if state.output.adjustable {
                             HStack {
-                                Slider(value:$state.volumeDraft,in:0...1).tint(silver).accessibilityLabel("Предлагаемая громкость")
+                                Slider(value:Binding(get:{state.volumeDraft},set:{state.stageVolume($0)}),in:0...1).tint(silver).accessibilityLabel("Предлагаемая громкость")
                                 Button("Применить") {state.applyVolume()}.controlSize(.small)
                             }
                         }
@@ -1055,7 +1330,7 @@ struct IslandView: View {
                                     Text(state.rhythmStatus).font(.system(size:9,design:.monospaced)).foregroundStyle(ash)
                                 }
                                 Spacer()
-                                if state.rhythmOn {ProgressView(value:state.rhythmLevel).tint(silver).frame(width:55).accessibilityLabel("Энергия сигнала")}
+                                if state.rhythmOn {RhythmMeterView(visual:state.rhythmVisual)}
                             }
                         }
 
@@ -1141,9 +1416,9 @@ struct IslandGeometry {
         let center=attached ? (notchCenter ?? visible.midX):visible.midX
         let livePulse=expanded ? 0:max(0,min(1,pulse.isFinite ? pulse : 0))
         let tucked=attached && !expanded && !mediaPlaying && !eventOn && !activityOn && !progressOn && !waveVisible
-        let desiredW:CGFloat = expanded ? 390 : (tucked ? 180 : (((mediaPlaying || eventOn || activityOn) ? 320 : 242)+14*livePulse))
+        let desiredW:CGFloat = expanded ? 390 : (tucked ? 236 : (((mediaPlaying || eventOn || activityOn) ? 345 : 275)+14*livePulse))
         let w = min(desiredW, max(180,visible.width-20))
-        let capsuleH:CGFloat = expanded ? (historyOn ? 370 : (optimizationOn ? 390 : (musicOn ? 595 : 365))) : (tucked ? 26 : ((progressOn ? 48 : (eventOn ? 44 : 40))+4*livePulse))
+        let capsuleH:CGFloat = expanded ? (historyOn ? 370 : (optimizationOn ? 420 : (musicOn ? 610 : 380))) : (tucked ? 28 : ((progressOn ? 48 : (eventOn ? 44 : 40))+4*livePulse))
         let wantedH=capsuleH+(waveVisible ? 18:0)
         let h=min(wantedH,max(40,visible.height-20))
         let island = CGRect(x:max(visible.minX+6, min(center-w/2,visible.maxX-w-6)), y:safeTop-h, width:w,height:h)
@@ -1225,6 +1500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var spacesMenuItem: NSMenuItem?
     private var panelVisible = true
     private var scheduledLayout:DispatchWorkItem?
+    private var pendingDisplayEvent:DispatchWorkItem?
     private var pendingFullLayout=false
     private var lastTarget:CGRect?
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -1257,6 +1533,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.collectionBehavior = state.allSpaces ? [.canJoinAllSpaces, .fullScreenNone] : [.moveToActiveSpace, .fullScreenNone]
         }
         island = p; clock = c
+        // Read pointer location only for local hover verification of this app.
+        // No global event monitor, capture, logging or storage.
+        state.pointerInside = { [weak self] in
+            guard let self,self.panelVisible,let panel=self.island,panel.isVisible else{return false}
+            let point=NSEvent.mouseLocation
+            return panel.frame.insetBy(dx:-2,dy:-2).contains(point) || (self.lastTarget?.insetBy(dx:-2,dy:-2).contains(point) ?? false)
+        }
         let bridge=NSPanel(contentRect:NSRect(x:0,y:0,width:1,height:1),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         bridge.isOpaque=true;bridge.backgroundColor = .black
         bridge.hasShadow=false;bridge.hidesOnDeactivate=false;bridge.isReleasedWhenClosed=false
@@ -1290,7 +1573,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.layout(animated:false)
             self.updateStatusMenu()
         }.store(in:&cancellables)
-        observers.append(NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification, object:nil, queue:.main) { [weak self] _ in self?.layout(animated:false) })
+        state.observeDisplay(DisplayReading.sample())
+        observers.append(NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in
+            guard let self else{return}
+            self.layout(animated:false)
+            self.pendingDisplayEvent?.cancel()
+            let work=DispatchWorkItem{[weak self] in self?.state.observeDisplay(DisplayReading.sample())}
+            self.pendingDisplayEvent=work
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.4,execute:work)
+        })
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification, object:nil, queue:.main) { [weak self] _ in
             self?.state.collapse()
             self?.layout(animated:false)
@@ -1372,7 +1663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let image=PixelMenuClock.image(label)
         button.image=image;button.imageScaling = .scaleNone
         button.imagePosition = .imageOnly
-        item.length=image.size.width+8
+        if abs(item.length-(image.size.width+8))>0.5 {item.length=image.size.width+8}
         button.toolTip="Пиксельные часы Macintosh · "+state.dateLabel()+" "+label
         button.setAccessibilityLabel("Время "+label)
         let status=item.isVisible ? "Часы в меню: зарегистрированы (macOS может скрывать из-за места)" : "Часы в меню: скрыты macOS"
@@ -1438,19 +1729,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !panelVisible && p.isVisible { p.orderOut(nil) }
         if let bridge=notchBridge {
             if panelVisible,let rect=NotchAnchor.bridge(gap:notchGap,island:frames.island) {
-                bridge.setFrame(rect,display:true)
+                if bridge.frame != rect {bridge.setFrame(rect,display:true)}
                 if !bridge.isVisible {bridge.orderFrontRegardless()}
             } else {bridge.orderOut(nil)}
         }
-        c.setFrame(frames.clock,display:true)
+        if c.frame != frames.clock {c.setFrame(frames.clock,display:true)}
         if state.sideClock && frames.sideFits {
-            c.orderFrontRegardless()
-        } else {
-            c.orderOut(nil)
-        }
+            if !c.isVisible {c.orderFrontRegardless()}
+        } else if c.isVisible {c.orderOut(nil)}
     }
     func applicationWillTerminate(_ notification: Notification) {
         state.pauseRhythmForQuit()
+        pendingDisplayEvent?.cancel()
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         if let pixelClockItem {NSStatusBar.system.removeStatusItem(pixelClockItem)}
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
@@ -1459,6 +1749,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 func selfTest() -> Bool {
     let state = IslandState(startClock:false, preferences:nil)
+    let cpuA=HostCPUTicks(user:100,system:200,idle:300,nice:0)
+    let cpuB=HostCPUTicks(user:130,system:210,idle:350,nice:10)
+    guard HostCPUTicks.percent(from:cpuA,to:cpuB)==50,HostCPUTicks.percent(from:cpuA,to:cpuA)==nil,
+          HostCPUTicks.percent(from:HostCPUTicks(user:UInt32.max-5,system:0,idle:0,nice:0),to:HostCPUTicks(user:4,system:0,idle:10,nice:0))==50,
+          ThermalLabel.text(.nominal)=="Норма",ThermalLabel.text(.critical)=="Критическое" else{return false}
+    print("Public aggregate host CPU tick API available: \(HostCPUTicks.sample() != nil)")
+    // Synthetic contradictory hover events are resolved against actual local hit data.
+    guard HoverPolicy.inside(signal:false,actual:true),
+          !HoverPolicy.mayCollapse(pinned:false,seeking:false,inside:true),
+          HoverPolicy.mayCollapse(pinned:false,seeking:false,inside:false),
+          !HoverPolicy.mayCollapse(pinned:true,seeking:false,inside:false),
+          !HoverPolicy.mayCollapse(pinned:false,seeking:true,inside:false),
+          !HoverPolicy.mayExpand(inside:true,suppressed:true),
+          HoverPolicy.mayExpand(inside:true,suppressed:false),
+          state.compactDate().count==5,state.compactDate().contains(".") else{return false}
+    let visual=RhythmVisualModel()
+    visual.update(level:0.7,signal:true)
+    guard visual.frame.level==0.7,visual.frame.heights.last==RetroEnergyHistory.height(0.7) else{return false}
+    for _ in 0..<24 {visual.update(level:0.7,signal:true)}
+    let stableVisual=visual.frame
+    visual.update(level:0.701,signal:true)
+    guard visual.frame==stableVisual else{return false}
+    visual.update(level:0,signal:false)
+    guard visual.frame.level==0,visual.frame.history.values.isEmpty else{return false}
+    let audio1=OutputAudio(device:10,name:"Test",volume:0.25,adjustable:true,muted:false)
+    let audio2=OutputAudio(device:10,name:"Test",volume:0.42,adjustable:true,muted:false)
+    let muted=OutputAudio(device:10,name:"Test",volume:0.42,adjustable:true,muted:true)
+    let route=OutputAudio(device:11,name:"Other",volume:nil,adjustable:false,muted:nil)
+    let battery=PowerStatus(percent:62,charging:false,feed:.battery,chargingKnown:true)
+    let ac=PowerStatus(percent:62,charging:true,feed:.external,chargingKnown:true)
+    let full=PowerStatus(percent:100,charging:false,feed:.external,chargingKnown:true)
+    let display1=DisplayReading(count:1,sizes:["1280x800@2"])
+    let display2=DisplayReading(count:2,sizes:["1280x800@2","1920x1080@1"])
+    guard LocalEventDetector.audio(audio1,audio1)==nil,
+          LocalEventDetector.audio(audio1,audio2)?.value=="42%",
+          LocalEventDetector.audio(audio2,muted)?.icon=="speaker.slash.fill",
+          LocalEventDetector.audio(muted,route)?.key=="route",
+          LocalEventDetector.power(battery,ac)?.text=="Питание подключено",
+          LocalEventDetector.power(ac,battery)?.text=="Питание от батареи",
+          LocalEventDetector.power(ac,full)?.text=="Зарядка приостановлена",
+          LocalEventDetector.power(ac,PowerStatus(percent:100,charging:false,feed:.external))==nil,
+          LocalEventDetector.network(.unknown,.connected)==nil,
+          LocalEventDetector.network(.connected,.offline)?.icon=="wifi.slash",
+          LocalEventDetector.display(display1,display2)?.value=="2",
+          LocalEventDetector.display(display2,display1)?.text=="Дисплей отключён · 1" else{return false}
+    state.signal(IslandSignal(key:"sound",icon:"speaker.wave.2",value:"25%",text:"Test 25%"))
+    state.signal(IslandSignal(key:"sound",icon:"speaker.wave.2",value:"42%",text:"Test 42%"))
+    guard state.history.count==1,state.eventValue=="42%",state.history.first?.text=="Test 42%" else{return false}
+    state.eventText=""
     var envelope=RhythmEstimate()
     envelope.update(rms:0)
     guard envelope.level==0,!state.rhythmEnabled,!state.rhythmOn,
@@ -1562,7 +1901,7 @@ func selfTest() -> Bool {
           actualBridge.minX>actualGap.minX,actualBridge.maxX<actualGap.maxX,actualBridge.minY<actualIsland.maxY,actualBridge.maxY==actualGap.maxY,
           NotchAnchor.bridge(gap:nil,island:detached.island)==nil,
           attached.island.maxY==min(visible.maxY,frame.maxY-38),attached.island.midX==720,
-          attached.island.height==26,attached.island.width<compact.island.width,
+          attached.island.height==28,attached.island.width<compact.island.width,
           IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false,mediaPlaying:true,notchCenter:notch).island.height>attached.island.height,
           attachedExpanded.island.maxY==attached.island.maxY,attachedExpanded.island.midX==attached.island.midX,
           attached.island.maxY<=visible.maxY,detached.island.midX==secondaryVisible.midX,detached.island.maxY==secondaryVisible.maxY-8,
@@ -1611,7 +1950,7 @@ func selfTest() -> Bool {
     guard consent.rhythmEnabled,consent.showMusic,!consent.rhythmOn else{return false}
     consent.stopRhythm()
     guard !prefs.bool(forKey:"autoMusicRhythmConsent"),!consent.rhythmEnabled else{return false}
-    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), network and event mapping, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history and geometry and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
+    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, synthetic hover exit hysteresis, compact date, aggregate CPU tick delta and thermal status, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), synthetic volume/mute/route/power/network/display transitions and coalesced icon events, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history, isolated visual updates and identical-frame suppression and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {

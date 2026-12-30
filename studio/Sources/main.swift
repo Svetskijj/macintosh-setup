@@ -7,7 +7,6 @@ import AVFoundation
 import CoreVideo
 import CoreMedia
 
-
 enum Scene: String, CaseIterable, Identifiable {
     case retro = "Ретро-паттерн", icons = "Иконки", finder = "Окна", paint = "Холст", startup = "Рабочий стол", control = "Панель"
     var id: String { rawValue }
@@ -92,6 +91,48 @@ final class SceneRenderer {
         guard let data=CGDataProvider(data:Data(px) as CFData) else{return nil}
         return CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:row,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:bitmap),provider:data,decode:nil,shouldInterpolate:false,intent:.defaultIntent)
     }
+    struct FramePlan {
+        let first:Scene
+        let second:Scene?
+        let phase:Double
+        let alpha:Double
+    }
+    struct LayerTransform {
+        let width:CGFloat,height:CGFloat,dx:CGFloat,dy:CGFloat,angle:Double
+    }
+    func source(scene:Scene,theme:Theme)->CGImage? {images[scene.rawValue+"."+theme.rawValue]}
+    func framePlan(scene:Scene,theme:Theme,phase:Double,mode:MotionMode,sceneLimit:Int?=nil)->FramePlan {
+        let available=Scene.allCases.filter{source(scene:$0,theme:theme) != nil}
+        let wrapped=phase-floor(phase)
+        guard mode.cyclesScenes,available.count>1,let start=available.firstIndex(of:scene) else{
+            return FramePlan(first:scene,second:nil,phase:wrapped,alpha:0)
+        }
+        let count=min(available.count,max(2,sceneLimit ?? available.count))
+        let scenes=(0..<count).map{available[(start+$0)%available.count]}
+        let frame=wrapped*Double(count)
+        let segment=min(count-1,Int(frame)),local=frame-Double(segment)
+        if local>0.42 {
+            let t=max(0,min(1,(local-0.42)/0.58)),alpha=t*t*t*(t*(t*6-15)+10)
+            return FramePlan(first:scenes[segment],second:scenes[(segment+1)%count],phase:local,alpha:alpha)
+        }
+        return FramePlan(first:scenes[segment],second:nil,phase:local,alpha:0)
+    }
+    func transform(source:CGImage,width w:CGFloat,height h:CGFloat,zoom:Double,phase p:Double,mode:MotionMode)->LayerTransform {
+        let iw=CGFloat(source.width),ih=CGFloat(source.height)
+        let cycle=2*Double.pi*p
+        let hasPan = mode == .pan || mode == .all || mode == .smooth
+        let hasZoom = mode == .zoom || mode == .all || mode == .smooth
+        let hasTilt = mode == .tilt || mode == .all || mode == .smooth
+        let gentle = mode == .smooth
+        let zoomExtra = hasZoom ? 1.0+(gentle ? 0.085 : 0.14)*(0.5-0.5*cos(cycle)) : 1.0
+        let angle = hasTilt ? (gentle ? 0.025 : 0.045)*sin(cycle) : 0
+        let rotationScale=hasTilt ? (gentle ? 1.12 : 1.18) : 1.0
+        let scale=max(w/iw,h/ih)*CGFloat(zoom*zoomExtra*rotationScale)
+        let sw=iw*scale,sh=ih*scale
+        let dx=hasPan ? (sw-w)*(gentle ? 0.16 : 0.23)*CGFloat(sin(cycle)) : 0
+        let dy=hasPan ? (sh-h)*(gentle ? 0.13 : 0.18)*CGFloat(cos(cycle)) : 0
+        return LayerTransform(width:sw,height:sh,dx:dx,dy:dy,angle:angle)
+    }
     func image(scene:Scene,theme:Theme,width:Int,height:Int,zoom:Double,phase:Double,mode:MotionMode = .pan, sceneLimit:Int? = nil) throws -> CGImage {
         guard let g=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{throw StudioError.context}
         let w=CGFloat(width),h=CGFloat(height)
@@ -108,42 +149,18 @@ final class SceneRenderer {
                 }}
             }
             g.interpolationQuality = .medium
-            let iw=CGFloat(source.width),ih=CGFloat(source.height)
-            let cycle=2*Double.pi*p
-            let hasPan = mode == .pan || mode == .all || mode == .smooth
-            let hasZoom = mode == .zoom || mode == .all || mode == .smooth
-            let hasTilt = mode == .tilt || mode == .all || mode == .smooth
-            let gentle = mode == .smooth
-            let zoomExtra = hasZoom ? 1.0+(gentle ? 0.085 : 0.14)*(0.5-0.5*cos(cycle)) : 1.0
-            let angle = hasTilt ? (gentle ? 0.025 : 0.045)*sin(cycle) : 0
-            // Extra scale keeps rotated corners covered. No blank edges while tilting.
-            let rotationScale=hasTilt ? (gentle ? 1.12 : 1.18) : 1.0
-            let scale=max(w/iw,h/ih)*CGFloat(zoom*zoomExtra*rotationScale)
-            let sw=iw*scale,sh=ih*scale
-            let dx=hasPan ? (sw-w)*(gentle ? 0.16 : 0.23)*CGFloat(sin(cycle)) : 0
-            let dy=hasPan ? (sh-h)*(gentle ? 0.13 : 0.18)*CGFloat(cos(cycle)) : 0
-            g.saveGState();g.translateBy(x:w/2,y:h/2);g.rotate(by:CGFloat(angle))
-            g.draw(source,in:CGRect(x:-sw/2+dx,y:-sh/2+dy,width:sw,height:sh))
+            let t=transform(source:source,width:w,height:h,zoom:zoom,phase:p,mode:mode)
+            g.saveGState();g.translateBy(x:w/2,y:h/2);g.rotate(by:CGFloat(t.angle))
+            g.draw(source,in:CGRect(x:-t.width/2+t.dx,y:-t.height/2+t.dy,width:t.width,height:t.height))
             g.restoreGState()
         }
-        let available=Scene.allCases.filter{images[$0.rawValue+"."+theme.rawValue] != nil}
-        let wrapped=phase-floor(phase)
-        if mode.cyclesScenes, available.count>1, let start=available.firstIndex(of:scene) {
-            let count=min(available.count,max(2,sceneLimit ?? available.count))
-            let scenes=(0..<count).map{available[(start+$0)%available.count]}
-            let frame=wrapped*Double(count)
-            let segment=min(count-1,Int(frame)),local=frame-Double(segment)
-            // Closed trajectory. Both outgoing and incoming scenes move at identical phase.
-            let first=scenes[segment]
-            try drawScene(first,local)
-            if local>0.42 {
-                let t=max(0,min(1,(local-0.42)/0.58))
-                let alpha=t*t*t*(t*(t*6-15)+10) // Quintic easing: zero velocity and acceleration at endpoints.
-                g.saveGState();g.setAlpha(CGFloat(alpha));g.beginTransparencyLayer(auxiliaryInfo:nil)
-                try drawScene(scenes[(segment+1)%count],local)
-                g.endTransparencyLayer();g.restoreGState()
-            }
-        } else {try drawScene(scene,wrapped)}
+        let plan=framePlan(scene:scene,theme:theme,phase:phase,mode:mode,sceneLimit:sceneLimit)
+        try drawScene(plan.first,plan.phase)
+        if let second=plan.second {
+            g.saveGState();g.setAlpha(CGFloat(plan.alpha));g.beginTransparencyLayer(auxiliaryInfo:nil)
+            try drawScene(second,plan.phase)
+            g.endTransparencyLayer();g.restoreGState()
+        }
         guard let image=g.makeImage() else{throw StudioError.context};return image
     }
 }
@@ -197,7 +214,7 @@ func writeMovie(_ renderer:SceneRenderer,scene:Scene,theme:Theme,zoom:Double,url
 
 let renderer=SceneRenderer()
 private func exportDir()->URL{
-    // App bundle is stored inside the a writable project directory.
+    // App bundle is stored inside the local source project.
     Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Exports",isDirectory:true)
 }
 private func newExportFolder(base:URL)throws->URL{
@@ -270,10 +287,90 @@ struct MonthGrid:View{
     }
 }
 
+// Explicit AppKit visibility avoids relying on SwiftUI ScenePhase for background windows.
+// All observed state belongs only to the actual Studio window; no other windows inspected.
+struct StudioVisibilityReader:NSViewRepresentable {
+    @Binding var usable:Bool
+    func makeNSView(context:Context)->VisibilityView {
+        let view=VisibilityView()
+        view.callback={value in DispatchQueue.main.async{if usable != value{usable=value}}}
+        return view
+    }
+    func updateNSView(_ view:VisibilityView,context:Context){
+        view.callback={value in DispatchQueue.main.async{if usable != value{usable=value}}}
+        view.report()
+    }
+    final class VisibilityView:NSView {
+        var callback:((Bool)->Void)?
+        var tokens:[NSObjectProtocol]=[]
+        override func viewDidMoveToWindow(){
+            super.viewDidMoveToWindow()
+            let nc=NotificationCenter.default
+            tokens.forEach{nc.removeObserver($0)};tokens=[]
+            if let w=window {
+                let names:[Notification.Name]=[NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification,NSWindow.didBecomeKeyNotification,NSWindow.didResignKeyNotification,NSWindow.willCloseNotification]
+                for n in names{tokens.append(nc.addObserver(forName:n,object:w,queue:.main){[weak self]_ in self?.report()})}
+            }
+            for n in [NSApplication.didBecomeActiveNotification,NSApplication.didResignActiveNotification,NSApplication.didHideNotification,NSApplication.didUnhideNotification] {
+                tokens.append(nc.addObserver(forName:n,object:NSApp,queue:.main){[weak self]_ in self?.report()})
+            }
+            report()
+        }
+        func report(){
+            let w=window
+            callback?(NSApp.isActive && (w?.isVisible ?? false) && !(w?.isMiniaturized ?? true) && (w?.occlusionState.contains(.visible) ?? false) && !isHiddenOrHasHiddenAncestor)
+        }
+        deinit{tokens.forEach{NotificationCenter.default.removeObserver($0)}}
+    }
+}
+struct PreviewPattern:View,Equatable{
+    let theme:Theme
+    let baseWidth:Int
+    static func ==(a:Self,b:Self)->Bool{a.theme==b.theme && a.baseWidth==b.baseWidth}
+    var body:some View {
+        Canvas{context,size in
+            let cell=max(1,size.width/CGFloat(baseWidth)*CGFloat(max(2,Int(round(Double(baseWidth)/430))*2)))
+            let step=cell*4
+            var dots=Path()
+            let rows=Int(ceil(size.height/step))+1,cols=Int(ceil(size.width/step))+1
+            if rows>0 && cols>0 {
+                for row in -1...rows{
+                    let offset=CGFloat(abs(row)%2)*step/2
+                    for col in -1...cols{dots.addRect(CGRect(x:CGFloat(col)*step+offset,y:CGFloat(row)*step,width:cell,height:cell))}
+                }
+            }
+            context.fill(dots,with:.color(Color(white:Double(theme.dot))))
+        }.accessibilityHidden(true)
+    }
+}
+struct StudioPreview:View {
+    let scene:Scene,theme:Theme,format:Format,zoom:Double,phase:Double,mode:MotionMode
+    let width:CGFloat,height:CGFloat
+    var body:some View{
+        let plan=renderer.framePlan(scene:scene,theme:theme,phase:phase,mode:mode)
+        ZStack{
+            layer(plan.first,plan.phase)
+            if let second=plan.second{layer(second,plan.phase).opacity(plan.alpha)}
+        }.frame(width:width,height:height).clipped()
+    }
+    @ViewBuilder func layer(_ scene:Scene,_ phase:Double)->some View {
+        ZStack{
+            Color(white:Double(theme.background))
+            if scene.stencil{PreviewPattern(theme:theme,baseWidth:format.preview.0).equatable()}
+            if let source=renderer.source(scene:scene,theme:theme){
+                let t=renderer.transform(source:source,width:width,height:height,zoom:zoom,phase:phase,mode:mode)
+                Image(decorative:source,scale:1).resizable().interpolation(.medium)
+                    .frame(width:t.width,height:t.height)
+                    .offset(x:t.dx,y:-t.dy).rotationEffect(.radians(-t.angle))
+            }else{Text("Системный PNG недоступен").padding()}
+        }.frame(width:width,height:height).clipped()
+    }
+}
 struct StudioView: View{
     @Environment(\.scenePhase) var appPhase
     @Environment(\.openWindow) var openWindow
-    var moving:Bool { motion && appPhase == .active && !busy }
+    @State private var windowUsable=false
+    var moving:Bool { motion && windowUsable && !busy }
     @State private var motionStart=Date()
     @State private var frozenPhase:Double=0
     var loopSeconds:Double { transition.cyclesScenes ? 90 : 24 }
@@ -298,7 +395,7 @@ struct StudioView: View{
                 VStack(alignment:.leading,spacing:4){
                     Text("MACINTOSH STUDIO  /  NATIVE").font(.system(size:12,weight:.bold,design:.monospaced)).tracking(1)
                     Text("Рабочий стол\nкак в 1984-м").font(.system(size:29,weight:.bold,design:.monospaced))
-                    Text("Оригинальная пиксельная графика · локальный конвертер").font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
+                    Text("Настоящие PNG из установленной macOS · локальный конвертер").font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Открыть часы"){openWindow(id:"clock")}.buttonStyle(.borderedProminent)
@@ -310,7 +407,7 @@ struct StudioView: View{
                     VStack(alignment:.leading,spacing:16){
                         GroupBox("01 / Сцена"){
                             Picker("Рисунок",selection:$scene){ForEach(Scene.allCases){s in Text(s.rawValue).tag(s)}}
-                            Text("Оригинальный PNG: "+scene.filename).font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary)
+                            Text("Оригинальная иллюстрация: "+scene.filename).font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary)
                         }
                         GroupBox("02 / Оформление"){
                             Picker("Экран",selection:$format){ForEach(Format.allCases){f in Text(f.rawValue).tag(f)}}.pickerStyle(.segmented)
@@ -327,7 +424,7 @@ struct StudioView: View{
                             Button("Три PNG · Light / Gray / Graphite"){export(kind:.png)}.buttonStyle(.borderedProminent).disabled(busy)
                             Picker("Длина MOV",selection:$duration){Text("10 с").tag(10);Text("15 с").tag(15);Text("18 с").tag(18);Text("20 с").tag(20)}.pickerStyle(.segmented)
                             Button("MOV · переходы для iPhone"){export(kind:.movie)}.buttonStyle(.bordered).disabled(busy)
-                            Button("Копия ретро-паттерна"){export(kind:.retro)}.buttonStyle(.bordered).disabled(busy)
+                            Button("Копия оригинального PNG"){export(kind:.retro)}.buttonStyle(.bordered).disabled(busy)
                             Button("Открыть папку экспорта"){let u=lastExport ?? exportDir();NSWorkspace.shared.activateFileViewerSelecting([u])}.disabled(lastExport == nil)
                             Text("PNG: \(format.dimensions.0)×\(format.dimensions.1). MOV: 1080×2340, 30 кадр/с, без звука.").font(.caption).foregroundStyle(.secondary)
                         }
@@ -340,10 +437,14 @@ struct StudioView: View{
                     let w=h*format.ratio
                     ZStack(alignment:.topLeading){
                         Color(white:0.58)
-                        TimelineView(.animation(minimumInterval:1.0/30,paused: !moving)){ tick in
-                            if let im=try? renderer.image(scene:scene,theme:theme,width:format.preview.0,height:format.preview.1,zoom:zoom,phase:phase(at:tick.date),mode:transition){
-                                Image(decorative:im,scale:1).resizable().interpolation(.medium).aspectRatio(contentMode:.fit)
-                            }else{Text("Иллюстрация недоступна").padding()}
+                        // Visible preview composes cached CGImage textures via native transforms.
+                        // When inactive, no animation timeline and no per-frame CoreGraphics bitmap.
+                        if moving {
+                            TimelineView(.animation(minimumInterval:1.0/30)){ tick in
+                                StudioPreview(scene:scene,theme:theme,format:format,zoom:zoom,phase:phase(at:tick.date),mode:transition,width:w,height:h)
+                            }
+                        }else{
+                            StudioPreview(scene:scene,theme:theme,format:format,zoom:zoom,phase:frozenPhase,mode:transition,width:w,height:h)
                         }
                         if clocks || dates || calendar || dayProgress {
                             TimelineView(.periodic(from:Date(),by:1)){ tick in
@@ -363,6 +464,7 @@ struct StudioView: View{
             HStack{if busy{ProgressView().controlSize(.small)};Text(message).font(.system(size:12,design:.monospaced)).lineLimit(2);Spacer()}.padding(10)
             Text("iPhone: обычный MOV не является Live Photo. Постоянное видео на экране «Домой» штатно не поддерживается. Утилита не меняет обои и настройки устройств автоматически.").font(.system(size:11)).foregroundStyle(.secondary).padding(.horizontal,12).padding(.bottom,12)
         }.frame(minWidth:890,minHeight:685)
+        .background(StudioVisibilityReader(usable:$windowUsable).frame(width:0,height:0).accessibilityHidden(true))
         .onChange(of:moving){ _,active in
             let now=Date()
             if !active { frozenPhase=(frozenPhase+now.timeIntervalSince(motionStart)/loopSeconds).truncatingRemainder(dividingBy:1) }
@@ -491,6 +593,9 @@ func selfTest(_ dir:URL)throws{
     let b=try renderer.image(scene:.icons,theme:.gray,width:430,height:932,zoom:1.28,phase:0.60)
     guard (a.dataProvider?.data as Data?) != (b.dataProvider?.data as Data?) else{throw StudioError.export("Динамика кадров не меняется")}
     for m in MotionMode.allCases {
+        let p0=renderer.framePlan(scene:.retro,theme:.gray,phase:0,mode:m)
+        let p1=renderer.framePlan(scene:.retro,theme:.gray,phase:1,mode:m)
+        guard p0.first==p1.first,p0.second==p1.second,p0.phase==p1.phase,p0.alpha==p1.alpha else{throw StudioError.export("Preview plan loop mismatch")}
         let a=try renderer.image(scene:.icons,theme:.gray,width:430,height:932,zoom:1.28,phase:0.10,mode:m)
         let b=try renderer.image(scene:.icons,theme:.gray,width:430,height:932,zoom:1.28,phase:0.60,mode:m)
         guard (a.dataProvider?.data as Data?) != (b.dataProvider?.data as Data?) else{throw StudioError.export("Переход не изменяет кадр: "+m.rawValue)}

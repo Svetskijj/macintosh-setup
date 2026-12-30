@@ -8,13 +8,13 @@ A source-only collection of independent, local utilities and a practical setup g
 
 | Component | Purpose | Status |
 |---|---|---|
-| [Macintosh Studio Native](studio/README.md) | Generate original pixel backgrounds, seamless moving previews, PNG/MOV exports and a desktop clock | Native macOS source, v1.2 public-art variant, self-test passed |
-| [Macintosh Island](island/README.md) | Floating capsule, pixel menu clock, battery, timer, activity center, optional Music seek/shuffle/repeat, experimental opt-in 21 monochrome Music energy bars (no exact beat/BPM), local tool actions | macOS source, v1.5.11 public beta, optional; stable 1.4.2 in Git history |
+| [Macintosh Studio Native](studio/README.md) | Generate original pixel backgrounds, seamless moving previews, PNG/MOV exports and a desktop clock | Native macOS source, v1.3 public-art variant, self-test passed |
+| [Macintosh Island](island/README.md) | Floating capsule, compact date, pixel menu clock, CPU/battery/thermal, timer and read-only local system activity, optional Music seek/shuffle/repeat, experimental opt-in 21 monochrome Music energy bars (no exact beat/BPM), local tool actions | macOS source, v1.5.16 public beta, optional; stable 1.4.2 in Git history |
 | [Happy Mac Companion](companion/README.md) | Small local panel, quick launchers, timer, optional current Music and audio controls | macOS source, v1.0 |
 | [Macintosh Health](health/README.md) | Private two-tap check-in and subjective journal | Mac v1.1 public fresh-schema build/self-test passed; iPhone/Watch source unbuilt |
-| [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.1 clean source build/self-test; iPhone/Watch source unbuilt |
+| [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.2 clean source build/self-test; iPhone/Watch source unbuilt |
 | [Macintosh Maintenance](maintenance/README.md) | Local system facts, manual maintenance guides, native tool shortcuts and SHA-256 for one selected file | macOS source, v1.1 clean source build/self-test |
-| [Mobile Companion](mobile-companion/README.md) | Independent focus/break timer, own Live Activity in iPhone Dynamic Island with native progress, real remaining-time segmented iPhone/Watch timer and launcher complication | v0.3 source-only; shared Swift core tested, mobile SDK not verified |
+| [Mobile Companion](mobile-companion/README.md) | Independent focus/break timer, own Live Activity in iPhone Dynamic Island with native progress, real remaining-time segmented iPhone/Watch timer, foreground battery/network-path status and launcher complication | v0.4 source-only; shared Swift core tested, mobile SDK not verified |
 | [Pixel Icons](pixel-icons/README.md) | 54 original 32 px graphite/silver glyphs and a Python/Pillow generator; safe Shortcuts/Finder launcher guide | Source only, 54 decoded/palette/uniqueness checks passed |
 | [Pet setup](guides/pet.md) | Generic Work/Dot pet setup guide; no personal animated artwork | Manual walkthrough |
 | [System setup](guides/setup.md) | Official ways to style Mac, iPhone, Apple Watch and apps | Manual walkthrough |

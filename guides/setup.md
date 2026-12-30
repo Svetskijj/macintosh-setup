@@ -53,4 +53,4 @@ Quit each custom utility normally and remove its locally generated app bundle us
 
 ## Optional independent mobile timer
 
-[Mobile Companion 0.3](../mobile-companion/README.md) provides a local focus/break timer and its own ActivityKit Live Activity, plus launcher widgets. It does not replace iOS Dynamic Island, Apple Watch faces, or other apps. Requires full Xcode, your signing team and device verification; the mobile builds remain unverified. Watch and iPhone timers are separate.
+[Mobile Companion 0.4](../mobile-companion/README.md) provides a local focus/break timer and its own ActivityKit Live Activity, plus launcher widgets. It does not replace iOS Dynamic Island, Apple Watch faces, or other apps. Requires full Xcode, your signing team and device verification; the mobile builds remain unverified. Watch and iPhone timers are separate.
