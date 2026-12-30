@@ -218,3 +218,41 @@ No sensitive Health/Care tiles, permissions or app groups were added.
 
 ### 0.23 neutral verification
 Reconstructed public source from the exact published 0.22 manifest and overlaid the final 0.23 source changes; regenerated the Xcode project without local mascot assets. All five target versions are 0.23 build 20. Generic unsigned Release iOS Simulator and watchOS Simulator SDK builds and host-only configuration test passed independently, as did synthetic seasonal, pet interaction, widget date-plan, Health Hub and privacy tests. The Health runtime and transfer / Care code are byte-identical to 0.22; activation remains explicit and permission-governed, with no background access or expanded data handling. No private artwork, records, signing profiles or physical device IDs are included. No actual launch, permission, migration, widget placement, or real data access verified.
+
+## 0.24 (build 21) charging clock — own foreground, not system StandBy/Nightstand
+
+Device → Charging clock opens a high-contrast live local clock, date, and
+battery level/status. Calm appearance only changes this view's colors, never
+system brightness. Large text adapts to Dynamic Type; the system controls
+screen idle/lock/Always-On. On iPhone the existing 0.23 Happy Mac Home/StandBy
+widget remains separate and unchanged. Apple controls StandBy/Watch Nightstand,
+widget placement and display sleep; no claim to replace them.
+
+Optional "Авто при зарядке" is OFF by default and local to each device. It opens
+once per actually observed charging/full connection only while this app's active
+home is visible and the timer is ready. It never replaces an active module,
+camera, health draft/permission, running/paused/finished timer or another task.
+Manual opening is disabled while a timer is running or paused. Unknown charge
+does not count as charging, does not rearm the mode, and is shown as unknown.
+A manually opened clock remains until the user closes it; an automatic clock
+closes on a real unplugged status. It will not immediately reopen after manual
+close while power remains connected. Watch observes supported battery state only,
+not a fabricated USB/wireless distinction. Foreground-only polling and iPhone
+battery-state notification, no location/network/background delivery, screen idle
+override or new permission. Existing local clock format is reused; automatic
+preference is separate and not copied between devices or included in legacy
+Settings export/reset. Existing HealthKit host configuration unchanged.
+
+Synthetic charging gate and minute-boundary/midnight clock tests, route-only
+fixture and generic unsigned SDK compilation; no actual charging transition,
+Nightstand/StandBy placement, lock, sensor or permission behavior verified on
+physical devices for 0.24. Separately, developer-signed local 0.24 build 21 installation was independently verified on iPhone and Apple Watch; neutral source excludes private artwork and signing material. Installation does not prove launch or runtime charging, lock, permission or widget behavior.
+
+### Own pet events pocket
+An explicit bell button beside the mascot reveals only the application's current
+timer, observed local charging/low battery, local-calendar holiday and pet pose
+or accepted reaction. Unknown charge or inactive screen never fabricates an
+event. No notification center/chat access, background process, event history,
+unread count or new permission. Existing single/double/long/drag mascot
+gestures remain unchanged. The open event pocket or pet mode picker prevents
+automatic charging-clock presentation until the home becomes idle.

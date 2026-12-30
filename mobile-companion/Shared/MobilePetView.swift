@@ -308,6 +308,7 @@ struct MobilePetScreen: View {
     @ObservedObject var model:TimerModel
     @StateObject private var status=DeviceStatusModel()
     let foregroundVisible:Bool
+    @Binding var homeInteractionBusy:Bool
     let openGames:()->Void
     let openTimer:()->Void
     let openClock:()->Void
@@ -343,6 +344,14 @@ struct MobilePetScreen: View {
     @State private var hapticToken=0
     @AppStorage("pet-haptics-v1") private var petHaptics=false
     @State private var petMenu=false
+    @State private var ownEventsOpen=false
+    private func openPetMode(){
+        homeInteractionBusy=true;petMenu=true
+    }
+    private func toggleOwnEvents(){
+        ownEventsOpen.toggle()
+        homeInteractionBusy=petMenu || ownEventsOpen
+    }
     @AppStorage("petShowStatusStrip") private var statusStrip=true
     @AppStorage("pet-default-mode-v1") private var defaultModeRaw="automatic"
     @AppStorage("pet-tap-action-v1") private var tapRaw="games"
@@ -365,10 +374,10 @@ struct MobilePetScreen: View {
     }
     var body:some View {
         VStack(spacing:8) {
-            PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:{petMenu=true}) {
+            PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:openPetMode) {
                 MobilePetView(pose:pose,animationAllowed:foregroundVisible,tapShowsMode:tapShowsMode,
                     replay:reaction.replay,canFollow:!signals.critical,
-                    action:{if tapShowsMode{petMenu=true}else{openGames()}},feedback:receiveGesture,season:seasonSnapshot)
+                    action:{if tapShowsMode{openPetMode()}else{openGames()}},feedback:receiveGesture,season:seasonSnapshot)
             }
             if let key=holidayGreetingKey,holidayGreetingReplay==reaction.replay,
                reaction.transient == .wave,signals.active,!signals.critical {
@@ -381,6 +390,29 @@ struct MobilePetScreen: View {
                     }
             }
             if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
+            if foregroundVisible {
+                Button(action:toggleOwnEvents) {
+                    HStack{
+                        Label("События питомца",systemImage:"bell").font(.caption.weight(.semibold))
+                        Spacer(minLength:2)
+                        Image(systemName:ownEventsOpen ? "chevron.up":"chevron.down").font(.caption)
+                    }.frame(maxWidth:.infinity,minHeight:44)
+                }.buttonStyle(.bordered).accessibilityLabel("События питомца")
+                 .accessibilityValue(ownEventsOpen ? "Развёрнуто":"Свёрнуто")
+                if ownEventsOpen {
+                    VStack(alignment:.leading,spacing:6){
+                        ForEach(PetOwnEvents.current(active:signals.active,session:model.state,
+                            charging:signals.charging,level:signals.level,
+                            holidayToday:holidayEnabled && seasonSnapshot?.holidayKey != nil,
+                            pose:pose,transient:reaction.transient)){item in
+                            Label(item.title,systemImage:item.symbol).font(.caption)
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                        Text("Только свои текущие события").font(.caption2).foregroundStyle(.secondary)
+                    }.padding(7).overlay(Rectangle().stroke(.foreground.opacity(0.3),lineWidth:1))
+                    .accessibilityElement(children:.contain)
+                }
+            }
             if homeClock {
                 Button(action:openClock) {
                     VStack(spacing:3) {
@@ -434,10 +466,18 @@ struct MobilePetScreen: View {
             guard !Task.isCancelled,mode == .exercise else{return}
             mode = defaultMode
         }
-        .onChange(of:foregroundVisible){_,visible in if visible {model.refresh()}}
+        .onChange(of:petMenu){_,open in homeInteractionBusy=open || ownEventsOpen}
+        .onDisappear{ownEventsOpen=false;homeInteractionBusy=false}
+        .onChange(of:foregroundVisible){_,visible in
+            if visible {model.refresh();homeInteractionBusy=petMenu || ownEventsOpen}
+            else{ownEventsOpen=false;homeInteractionBusy=false}
+        }
         .onChange(of:phase){_,value in
-            if value == .active {model.refresh()}
-            else if mode == .exercise {mode = defaultMode}
+            if value == .active {model.refresh();homeInteractionBusy=petMenu || ownEventsOpen}
+            else {
+                ownEventsOpen=false;homeInteractionBusy=petMenu
+                if mode == .exercise {mode = defaultMode}
+            }
         }
     }
     private var timerSummary:some View {

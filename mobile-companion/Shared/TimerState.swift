@@ -58,16 +58,16 @@ struct Session: Codable, Hashable, Sendable {
 // Strict local routes. No external URL, network call, imported data or automatic transfer.
 enum MobilePlatform {case phone, watch}
 enum MobileRoute:String,CaseIterable,Identifiable,Sendable {
-    case timer, toolbox, calendar, pet, clock, camera, video, photos, notes, settings, reminders, bro, keyboard, health, care
+    case timer, toolbox, calendar, pet, clock, camera, video, photos, notes, settings, reminders, bro, keyboard, health, care, chargingClock
     var id:String{rawValue}
     // Health and Care are intentionally in-app tap destinations only in this QA candidate.
-    var requiresExplicitTap:Bool{self == .health || self == .care}
+    var requiresExplicitTap:Bool{self == .health || self == .care || self == .chargingClock}
     func supported(on platform:MobilePlatform)->Bool {
         switch platform {
         case .phone:return true
         case .watch:
             switch self{
-            case .timer,.toolbox,.calendar,.pet,.clock,.settings,.reminders,.bro,.notes,.health,.care:return true
+            case .timer,.toolbox,.calendar,.pet,.clock,.settings,.reminders,.bro,.notes,.health,.care,.chargingClock:return true
             case .camera,.video,.photos,.keyboard:return false
             }
         }

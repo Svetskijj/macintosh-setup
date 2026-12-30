@@ -1,6 +1,7 @@
 import SwiftUI
 import ActivityKit
 import AppIntents
+import UIKit
 
 @main struct MacintoshPhone: App {
     @StateObject private var model = TimerModel()
@@ -8,6 +9,13 @@ import AppIntents
     @State private var activityUnavailable = false
     @StateObject private var moduleRouter=ModuleLaunchRouter.shared
     @State private var activeModule:ModuleLaunchRequest?
+    @StateObject private var chargingStatus=DeviceStatusModel()
+    @State private var chargingGate=ChargingClockGate()
+    @State private var petHomeBusy=false
+    @State private var chargingAutomatic=false
+    @AppStorage("charging-clock-auto-v1") private var chargingAuto=false
+    private var chargingObservationActive:Bool{chargingAuto && activeModule==nil && scenePhase == .active}
+    private var canOpenChargingClock:Bool{model.state.phase != .running && model.state.phase != .paused}
     @State private var showModuleList=false
     @State private var showShortcutGuide=false
     @AppStorage("mobileContrast") private var highContrast=false
@@ -27,7 +35,7 @@ import AppIntents
         WindowGroup {
             ScrollView {
               VStack(spacing: 14) {
-                MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
+                MobilePetScreen(model:model,foregroundVisible:activeModule==nil,homeInteractionBusy:$petHomeBusy,
                     openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
                 moduleButton("Здоровье","heart.text.square",.health)
                 VStack(alignment:.leading,spacing:6) {
@@ -37,6 +45,14 @@ import AppIntents
                         moduleButton("Система","gauge.with.dots.needle.67percent",.care)
                         moduleButton("Настройки","gearshape",.settings)
                     }
+                    moduleButton("Часы на зарядке","clock",.chargingClock)
+                        .disabled(!canOpenChargingClock)
+                        .accessibilityHint(canOpenChargingClock ? "Экран часов в приложении":"Сначала завершите активный таймер")
+                    Toggle("Авто при зарядке",isOn:Binding(get:{chargingAuto},set:{enabled in
+                            if enabled && !chargingAuto{chargingGate.explicitlyEnabled()}
+                            chargingAuto=enabled
+                        })).font(.body)
+                        .frame(minHeight:44).accessibilityHint("Только на главной, когда таймер не работает")
                 }.accessibilityElement(children:.contain)
                 if homeModules {
                 Button{showModuleList.toggle()}label:{
@@ -82,6 +98,24 @@ import AppIntents
                     if let route=moduleRouter.consume(ticket),activeModule==nil{openModule(route)}
                 }}
             }
+            .task(id:chargingObservationActive) {
+                guard chargingObservationActive else{chargingStatus.stop();return}
+                chargingStatus.start(batteryOnly:true)
+                evaluateChargingClock()
+                while !Task.isCancelled {
+                    do{try await Task.sleep(nanoseconds:10_000_000_000)}catch{return}
+                    guard !Task.isCancelled && chargingObservationActive else{return}
+                    chargingStatus.sampleBattery();evaluateChargingClock()
+                }
+            }
+            .onChange(of:chargingObservationActive){_,active in if !active{chargingStatus.stop()}}
+            .onChange(of:chargingStatus.charge){_,_ in evaluateChargingClock()}
+            .onChange(of:model.state.phase){_,_ in evaluateChargingClock()}
+            .onChange(of:petHomeBusy){_,busy in if !busy{evaluateChargingClock()}}
+            .onDisappear{chargingStatus.stop()}
+            .onReceive(NotificationCenter.default.publisher(for:UIDevice.batteryStateDidChangeNotification)){_ in
+                if chargingObservationActive{chargingStatus.sampleBattery();evaluateChargingClock()}
+            }
             .sheet(item:$activeModule){ request in
                 moduleSheet(request.route).id(request.id)
             }
@@ -102,7 +136,21 @@ import AppIntents
                 .frame(maxWidth:.infinity,minHeight:44)
         }.buttonStyle(.bordered).tint(.white).accessibilityLabel(title)
     }
+    @MainActor private func evaluateChargingClock(){
+        let power=ChargingClockPower(rawValue:chargingStatus.charge.rawValue) ?? .unknown
+        guard chargingGate.shouldOpen(power:power,enabled:chargingAuto,active:scenePhase == .active,
+            home:activeModule==nil && !petHomeBusy,timerReady:model.state.phase == .ready) else{return}
+        openChargingClock(automatic:true)
+    }
+    @MainActor private func openChargingClock(automatic:Bool){
+        guard scenePhase == .active,activeModule==nil,canOpenChargingClock else{return}
+        if automatic{guard chargingAuto,!petHomeBusy,model.state.phase == .ready else{return}}
+        else{chargingGate.manuallyOpened()}
+        chargingAutomatic=automatic
+        activeModule=ModuleLaunchRequest(route:.chargingClock)
+    }
     @MainActor private func openModule(_ requested:MobileRoute){
+        if requested == .chargingClock{openChargingClock(automatic:false);return}
         let route=AssistantPreferences.destination(requested,visible:showAssistant)
         guard route.supported(on:.phone) else{return}
         if route == .timer {model.refresh()}
@@ -110,6 +158,9 @@ import AppIntents
     }
     @ViewBuilder private func moduleSheet(_ route:MobileRoute)->some View {
         switch route {
+        case .chargingClock:ChargingClockView(automatic:chargingAutomatic){
+            if activeModule?.route == .chargingClock{activeModule=nil}
+        }
         case .health:HubHealthRoot()
         case .care:HubCareView()
         case .keyboard:KeyboardGuideView()

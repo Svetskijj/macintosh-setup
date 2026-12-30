@@ -10,13 +10,14 @@ import CoreServices
 struct PowerStatus {
     let percent: Int?
     let charging: Bool
+    var onAC: Bool? = nil
     var compactText: String {
         guard let percent else { return "—%" }
         return "\(percent)%"
     }
     var explanation: String {
         guard let percent else { return "Заряд не определён" }
-        return charging ? "Зарядка · \(percent)%" : "Батарея · \(percent)%"
+        return charging ? "Зарядка · \(percent)%" : (onAC == true ? "От сети · \(percent)%" : "Батарея · \(percent)%")
     }
     static func sample() -> PowerStatus {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -31,7 +32,9 @@ struct PowerStatus {
             let percent = Int((100 * current.doubleValue / maximum.doubleValue).rounded())
             guard (0...100).contains(percent) else { continue }
             let charging = (description[kIOPSIsChargingKey as String] as? NSNumber)?.boolValue ?? false
-            return PowerStatus(percent: percent, charging: charging)
+            let source = description[kIOPSPowerSourceStateKey as String] as? String
+            let ac:Bool? = source == (kIOPSACPowerValue as String) ? true : (source == (kIOPSBatteryPowerValue as String) ? false : nil)
+            return PowerStatus(percent: percent, charging: charging,onAC:ac)
         }
         return PowerStatus(percent: nil, charging: false)
     }
@@ -891,10 +894,10 @@ struct CompanionNoticeCard:View {
     var compact=false
     var body:some View {
         HStack(spacing:4){
-            Image(systemName:icon).font(.system(size:compact ? 8:11,weight:.semibold)).accessibilityHidden(true)
-            Text(title).font(.system(size:compact ? 8:10,weight:.semibold,design:.monospaced)).lineLimit(compact ? 1:2).minimumScaleFactor(0.7)
+            Image(systemName:icon).font(.system(size:compact ? 8:13,weight:.semibold)).accessibilityHidden(true)
+            Text(title).font(.system(size:compact ? 8:13,weight:.semibold,design:.monospaced)).lineLimit(compact ? 1:2).minimumScaleFactor(compact ? 0.7:1)
                 .frame(maxWidth:.infinity,alignment:.leading)
-            Button(action:dismiss){Image(systemName:"xmark").font(.system(size:compact ? 8:10,weight:.bold)).frame(width:compact ? 16:20,height:compact ? 16:20)}
+            Button(action:dismiss){Image(systemName:"xmark").font(.system(size:compact ? 8:13,weight:.bold)).frame(width:compact ? 16:28,height:compact ? 16:28)}
                 .buttonStyle(.plain).help("Скрыть событие").accessibilityLabel("Скрыть уведомление")
         }.padding(compact ? 3:6).foregroundStyle(chalk).background(Color(white:0.13))
          .overlay(Rectangle().stroke(Color(white:0.55),lineWidth:1))
@@ -919,6 +922,7 @@ struct CompanionView:View {
     @ObservedObject var state:CompanionState
     let motion:MascotMotion
     @State private var hovered=false
+    @State private var chargingClock=false
     @State private var appsExpanded=false
     @State private var projectExpanded=false
     @State private var enteredProjectLink=""
@@ -938,10 +942,14 @@ struct CompanionView:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var allowedPulse:Bool{state.eventPulse && state.dashboardPulsePermitted(state.eventReaction)}
     var body:some View {
+        Group {
+        if chargingClock {
+            ChargingClockView(date:state.now,power:state.battery,art:state.art,exit:{chargingClock=false})
+        } else {
         ScrollView {
         VStack(spacing:12) {
             HStack {
-                Text("HAPPY MAC").font(.system(size:12,weight:.heavy,design:.monospaced))
+                Text("HAPPY MAC").font(.system(size:15,weight:.heavy,design:.monospaced))
                 Spacer()
                 Text(state.time()).font(.system(size:16,weight:.semibold,design:.monospaced)).monospacedDigit()
             }
@@ -957,13 +965,16 @@ struct CompanionView:View {
              .animation(reduceMotion ? nil : .easeInOut(duration:0.38),value:allowedPulse)
              .onHover { hovered=$0 }
             if state.eventText.isEmpty {
-                Text("Ваш локальный компаньон").font(.system(size:10,design:.monospaced)).foregroundStyle(ash)
+                Text("Ваш локальный компаньон").font(.system(size:12,design:.monospaced)).foregroundStyle(ash)
             } else {
                 CompanionNoticeCard(title:state.eventText,icon:CompanionToastPolicy.icon(state.eventReaction),dismiss:state.dismissEvent)
                     .transition(.opacity)
                     .animation(reduceMotion || !state.dashboardPulsePermitted(state.eventReaction) ? nil:.easeInOut(duration:0.24),value:state.eventText)
             }
-            Text("\(state.battery.explanation) · \(state.network.label)").font(.system(size:8,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
+            Text("\(state.battery.explanation) · \(state.network.label)").font(.system(size:12,design:.monospaced)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
+            Button { chargingClock=true } label: {
+                Label("Часы на зарядке",systemImage:"clock").font(.system(size:12,weight:.semibold,design:.monospaced)).frame(maxWidth:.infinity,minHeight:44)
+            }.buttonStyle(.bordered).help("Часы в этом окне, без запрета сна")
             DisclosureGroup("Приложения",isExpanded:$appsExpanded){
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
                 ForEach(ToolTarget.allCases.filter{$0 != .projectLink || state.availability[$0] == true}) { target in
@@ -971,10 +982,10 @@ struct CompanionView:View {
                         VStack(alignment:.leading,spacing:4) {
                             HStack(spacing:5) {
                                 Image(systemName:target.symbol).font(.system(size:12,weight:.semibold))
-                                Text(target.title).font(.system(size:11,weight:.semibold,design:.monospaced))
+                                Text(target.title).font(.system(size:13,weight:.semibold,design:.monospaced))
                             }
                             Text(state.availability[target] == true ? target.subtitle : "Не найдено")
-                                .font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
+                                .font(.system(size:12,design:.monospaced)).foregroundStyle(ash)
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
                          .background(panel,in:RoundedRectangle(cornerRadius:8))
                          .overlay(RoundedRectangle(cornerRadius:8).stroke(ash.opacity(0.18),lineWidth:1))
@@ -986,25 +997,25 @@ struct CompanionView:View {
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             VStack(spacing:5) {
                 HStack {
-                    Text("ТАЙМЕР").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                    Text("ТАЙМЕР").font(.system(size:12,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
                     Text(state.countdown).font(.system(size:20,weight:.bold,design:.monospaced)).monospacedDigit()
                     Spacer()
-                    Button(state.running ? "Пауза":(state.pausedSeconds != nil ? "Продолжить":"Старт")) {state.toggleTimer()}.buttonStyle(.bordered).controlSize(.small)
-                    Button {state.resetTimer()} label:{Image(systemName:"arrow.counterclockwise")}.buttonStyle(.bordered).controlSize(.small).help("Сбросить таймер").accessibilityLabel("Сбросить таймер")
+                    Button(state.running ? "Пауза":(state.pausedSeconds != nil ? "Продолжить":"Старт")) {state.toggleTimer()}.buttonStyle(.bordered).controlSize(.regular)
+                    Button {state.resetTimer()} label:{Image(systemName:"arrow.counterclockwise")}.buttonStyle(.bordered).controlSize(.regular).help("Сбросить таймер").accessibilityLabel("Сбросить таймер")
                 }
                 HStack {
                     Picker("Режим",selection:Binding(get:{state.preset},set:{state.selectPreset($0)})) {
                         ForEach(SessionPreset.allCases){value in Text(value.title).tag(value)}
-                    }.labelsHidden().disabled(state.sessionActive).controlSize(.small)
+                    }.labelsHidden().disabled(state.sessionActive).controlSize(.regular)
                     Spacer()
-                    Text(state.sessionLabel).font(.system(size:9,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
+                    Text(state.sessionLabel).font(.system(size:12,design:.monospaced)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
                 }
                 ProgressView(value:state.elapsed).progressViewStyle(.linear).tint(chalk)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             if state.showMusic {
                 VStack(alignment:.leading,spacing:6) {
-                    Text(state.music.name.isEmpty ? state.music.label:state.music.name).font(.system(size:11,weight:.semibold,design:.monospaced)).lineLimit(1)
-                    if !state.music.artist.isEmpty {Text(state.music.artist).font(.system(size:10,design:.monospaced)).foregroundStyle(ash).lineLimit(1)}
+                    Text(state.music.name.isEmpty ? state.music.label:state.music.name).font(.system(size:12,weight:.semibold,design:.monospaced)).lineLimit(1)
+                    if !state.music.artist.isEmpty {Text(state.music.artist).font(.system(size:12,design:.monospaced)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)}
                     if let progress=state.music.progress {ProgressView(value:progress).tint(chalk)}
                     HStack {
                         Button {state.controlMusic(.previous)} label:{Image(systemName:"backward.fill")}.help("Предыдущий трек")
@@ -1015,18 +1026,18 @@ struct CompanionView:View {
                 }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             }
             VStack(alignment:.leading,spacing:6){
-                Text("СЦЕНАРИИ ПИТОМЦА").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                Text("СЦЕНАРИИ ПИТОМЦА").font(.system(size:12,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:6){
                     ForEach(PetRoutine.allCases){routine in
-                        Button(routine.rawValue){state.beginRoutine(routine)}.disabled(!state.canStartRoutine).controlSize(.small)
+                        Button(routine.rawValue){state.beginRoutine(routine)}.disabled(!state.canStartRoutine).controlSize(.regular)
                     }
-                    Button("Прогулка / стоп",action:state.roamAction).controlSize(.small)
-                    Button("Угостить",action:state.feedAction).controlSize(.small)
-                    Button(state.manualSleep ? "Разбудить":"Сон"){state.manualSleep.toggle()}.controlSize(.small)
-                    Button(state.manualWorking ? "Поза · стоп":"Рабочая поза"){state.toggleWorking()}.controlSize(.small)
+                    Button("Прогулка / стоп",action:state.roamAction).controlSize(.regular)
+                    Button("Угостить",action:state.feedAction).controlSize(.regular)
+                    Button(state.manualSleep ? "Разбудить":"Сон"){state.manualSleep.toggle()}.controlSize(.regular)
+                    Button(state.manualWorking ? "Поза · стоп":"Рабочая поза"){state.toggleWorking()}.controlSize(.regular)
                 }
                 if let routine=state.routine,state.routineActive{
-                    HStack{Text(state.routineLabel.isEmpty ? routine.rawValue:state.routineLabel).font(.system(size:10,design:.monospaced));Spacer();Button("Стоп"){state.stopRoutine()}.controlSize(.small)}
+                    HStack{Text(state.routineLabel.isEmpty ? routine.rawValue:state.routineLabel).font(.system(size:12,design:.monospaced));Spacer();Button("Стоп"){state.stopRoutine()}.controlSize(.regular)}
                 }
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             DisclosureGroup("Свои сценарии",isExpanded:$customExpanded){
@@ -1039,7 +1050,7 @@ struct CompanionView:View {
                             Button{state.moveCustom(entry.element.id,direction:1)}label:{Image(systemName:"arrow.down")}.disabled(entry.offset+1>=state.customScenarios.count).help("Ниже")
                             Button{editing=entry.element.id;customName=entry.element.name;customRoutine=entry.element.routine;customTimer=entry.element.timer?.rawValue ?? 0}label:{Image(systemName:"pencil")}.help("Изменить")
                             Button{deleting=entry.element.id;confirmDelete=true}label:{Image(systemName:"trash")}.help("Удалить сценарий")
-                        }.controlSize(.small)
+                        }.controlSize(.regular)
                     }
                     TextField("Название (до 32 символов)",text:$customName)
                     Picker("Действие",selection:$customRoutine){ForEach(PetRoutine.allCases){Text($0.rawValue).tag($0)}}
@@ -1047,7 +1058,7 @@ struct CompanionView:View {
                         Text("Не менять").tag(0)
                         ForEach(SessionPreset.allCases){Text($0.title).tag($0.rawValue)}
                     }
-                    Text("Таймер только выбирается, старт отдельно. Продолжительность анимации: \(Int(customRoutine.duration)) с.").font(.caption2).foregroundStyle(ash)
+                    Text("Таймер только выбирается, старт отдельно. Продолжительность анимации: \(Int(customRoutine.duration)) с.").font(.system(size:12)).foregroundStyle(ash)
                     HStack{
                         Button(editing==nil ? "Добавить":"Сохранить"){
                             if state.saveCustom(editing:editing,name:customName,routine:customRoutine,timer:SessionPreset(rawValue:customTimer)){
@@ -1055,8 +1066,8 @@ struct CompanionView:View {
                             }
                         }.disabled(CustomPetScenario.cleanName(customName)==nil || (editing==nil && state.customScenarios.count>=CustomPetScenario.maxCount))
                         if editing != nil{Button("Отмена"){editing=nil;customName="";customTimer=0}}
-                    }.controlSize(.small)
-                    Text("Только локальные сценарии питомца, без команд системе, скриптов и сети.").font(.caption2).foregroundStyle(ash)
+                    }.controlSize(.regular)
+                    Text("Только локальные сценарии питомца, без команд системе, скриптов и сети.").font(.system(size:12)).foregroundStyle(ash)
                 }.padding(.top,6)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             .confirmationDialog("Удалить свой сценарий?",isPresented:$confirmDelete){
@@ -1065,20 +1076,20 @@ struct CompanionView:View {
             }
             DisclosureGroup("Игры",isExpanded:$gamesExpanded){
                 VStack(alignment:.leading,spacing:8){
-                Text(state.gameMessage).font(.system(size:10,design:.monospaced))
+                Text(state.gameMessage).font(.system(size:12,design:.monospaced))
                 if state.gameShowing{
                     Text(state.gamePattern.map{PixelGame.glyphs[$0]}.joined(separator:"  ")).font(.system(size:19,weight:.bold,design:.monospaced))
-                    Button("Готов повторить"){state.beginGuess()}.controlSize(.small)
+                    Button("Готов повторить"){state.beginGuess()}.controlSize(.regular)
                 }else if !state.gamePattern.isEmpty{
-                    HStack{ForEach(PixelGame.glyphs.indices,id:\.self){i in Button(PixelGame.glyphs[i]){state.guess(i)}.controlSize(.small)}}
-                    Text("Введено: \(state.gameEntered.count)").font(.caption2)
-                }else{Button("Игра: запомни рисунок"){state.beginGame()}.controlSize(.small)}
-                Button("Сброс игры"){state.resetGame()}.buttonStyle(.plain).font(.caption2)
+                    HStack{ForEach(PixelGame.glyphs.indices,id:\.self){i in Button(PixelGame.glyphs[i]){state.guess(i)}.controlSize(.regular)}}
+                    Text("Введено: \(state.gameEntered.count)").font(.system(size:12))
+                }else{Button("Игра: запомни рисунок"){state.beginGame()}.controlSize(.regular)}
+                Button("Сброс игры"){state.resetGame()}.buttonStyle(.plain).font(.system(size:12))
 
                     Divider()
-                    Text("НАЙДИ ПАРЫ").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
+                    Text("НАЙДИ ПАРЫ").font(.system(size:12,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
                     if state.pairs.deck.isEmpty || state.pairs.completed{
-                        Button(state.pairs.completed ? "Новая партия":"Начать пары"){state.beginPairs()}.controlSize(.small)
+                        Button(state.pairs.completed ? "Новая партия":"Начать пары"){state.beginPairs()}.controlSize(.regular)
                     }
                     if !state.pairs.deck.isEmpty{
                         LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible()),GridItem(.flexible())],spacing:6){
@@ -1088,8 +1099,8 @@ struct CompanionView:View {
                                     .accessibilityLabel(state.pairs.visible(i) ? "Фигура "+PixelGame.glyphs[state.pairs.deck[i]]:"Закрытая карточка \(i+1)")
                             }
                         }
-                        Text("Ходы: \(state.pairs.turns) · Пары: \(state.pairs.matched.count/2)/3").font(.caption2)
-                        Button("Сброс пар"){state.resetPairs()}.buttonStyle(.plain).font(.caption2)
+                        Text("Ходы: \(state.pairs.turns) · Пары: \(state.pairs.matched.count/2)/3").font(.system(size:12))
+                        Button("Сброс пар"){state.resetPairs()}.buttonStyle(.plain).font(.system(size:12))
                     }
                 }.padding(.top,6)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
@@ -1097,57 +1108,63 @@ struct CompanionView:View {
                 VStack(alignment:.leading,spacing:8){
                     DisclosureGroup("Рабочий проект (необязательно)",isExpanded:$projectExpanded){
                         VStack(alignment:.leading,spacing:5){
-                            Text(state.chosenWorkFolder==nil ? "Рабочая папка не выбрана":"Рабочая папка выбрана").font(.caption2)
-                            Button("Выбрать папку работы"){state.chooseWorkProject()}.controlSize(.small)
-                            if state.chosenWorkFolder != nil{Button("Очистить выбор папки"){state.clearWorkProject()}.controlSize(.small)}
-                            if let host=state.projectLinkURL?.host{Text("Ссылка проекта: "+host).font(.caption2)}
+                            Text(state.chosenWorkFolder==nil ? "Рабочая папка не выбрана":"Рабочая папка выбрана").font(.system(size:12))
+                            Button("Выбрать папку работы"){state.chooseWorkProject()}.controlSize(.regular)
+                            if state.chosenWorkFolder != nil{Button("Очистить выбор папки"){state.clearWorkProject()}.controlSize(.regular)}
+                            if let host=state.projectLinkURL?.host{Text("Ссылка проекта: "+host).font(.system(size:12))}
                             TextField("HTTPS-ссылка проекта",text:$enteredProjectLink)
                                 .onChange(of:enteredProjectLink){v in if v.count>2000{enteredProjectLink=String(v.prefix(2000))}}
                             Button("Сохранить ссылку"){if state.saveProjectLink(enteredProjectLink){enteredProjectLink=""}}
-                                .disabled(ProjectLinkPolicy.validated(enteredProjectLink.trimmingCharacters(in:.whitespacesAndNewlines))==nil).controlSize(.small)
-                            if state.projectLinkURL != nil{Button("Удалить ссылку проекта"){state.clearProjectLink()}.controlSize(.small)}
-                            Text("Работа — общий сценарий. Папка и ссылка выбираются отдельно и открываются только по вашему нажатию.").font(.caption2).foregroundStyle(ash)
+                                .disabled(ProjectLinkPolicy.validated(enteredProjectLink.trimmingCharacters(in:.whitespacesAndNewlines))==nil).controlSize(.regular)
+                            if state.projectLinkURL != nil{Button("Удалить ссылку проекта"){state.clearProjectLink()}.controlSize(.regular)}
+                            Text("Работа — общий сценарий. Папка и ссылка выбираются отдельно и открываются только по вашему нажатию.").font(.system(size:12)).foregroundStyle(ash)
                         }.padding(.top,5)
                     }
                     SeasonalSettingsView(controller:state.seasonal,brightnessChanged:state.localBrightnessChanged)
-                    Toggle("Музыка и звук",isOn:$state.showMusic).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
-                    Text(state.showMusic ? "Музыка: "+state.music.label:"Музыка: выключено").font(.caption2).foregroundStyle(ash)
+                    Toggle("Музыка и звук",isOn:$state.showMusic).font(.system(size:12,design:.monospaced)).toggleStyle(.switch).controlSize(.regular)
+                    Text(state.showMusic ? "Музыка: "+state.music.label:"Музыка: выключено").font(.system(size:12)).foregroundStyle(ash)
                     if state.showMusic {
-                    Text(state.output.name).font(.system(size:10,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
+                    Text(state.output.name).font(.system(size:12,design:.monospaced)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
                     if state.output.adjustable {
                         HStack {
                             Slider(value:$state.volumeDraft,in:0...1).tint(chalk).accessibilityLabel("Предлагаемая громкость")
-                            Button("Применить") {state.applyVolume()}.controlSize(.small)
+                            Button("Применить") {state.applyVolume()}.controlSize(.regular)
                         }
                     }
                     Button("Настройки звука") {OutputAudio.openSoundSettings()}.buttonStyle(.plain)
-                        .font(.system(size:10,design:.monospaced)).help("Открыть Системные настройки; выберите Звук")
-                    Text("Пульсация статуса, не анализ ритма").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
+                        .font(.system(size:12,design:.monospaced)).help("Открыть Системные настройки; выберите Звук")
+                    Text("Пульсация статуса, не анализ ритма").font(.system(size:12,design:.monospaced)).foregroundStyle(ash)
 
                     }
-            Toggle("Связать сон с Фокусом",isOn:Binding(get:{state.focusEnabled},set:{state.setFocusSharing($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Связать сон с Фокусом",isOn:Binding(get:{state.focusEnabled},set:{state.setFocusSharing($0)})).font(.system(size:12,design:.monospaced)).toggleStyle(.switch).controlSize(.regular)
                 .help("Только разрешённый общий статус Фокуса, не конкретный режим и не уведомления. "+state.focusMessage)
-            Toggle("Реакция на пустую корзину",isOn:Binding(get:{state.trashWatch},set:{state.setTrashWatch($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Реакция на пустую корзину",isOn:Binding(get:{state.trashWatch},set:{state.setTrashWatch($0)})).font(.system(size:12,design:.monospaced)).toggleStyle(.switch).controlSize(.regular)
                 .help("Только доступный суммарный признак локальной корзины, без имён файлов. "+state.trashMessage)
-            Toggle("Питомец на рабочем столе",isOn:$state.desktopMascot).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
-            Toggle("Плавающее окно управления",isOn:$state.floating).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Питомец на рабочем столе",isOn:$state.desktopMascot).font(.system(size:12,design:.monospaced)).toggleStyle(.switch).controlSize(.regular)
+            Toggle("Плавающее окно управления",isOn:$state.floating).font(.system(size:12,design:.monospaced)).toggleStyle(.switch).controlSize(.regular)
 
-                    Text("Focus: "+state.focusMessage+" · Корзина: "+state.trashMessage).font(.caption2).foregroundStyle(ash)
-                    Text("Разрешения и музыка изменяются только здесь по вашему выбору.").font(.caption2).foregroundStyle(ash)
+                    Text("Focus: "+state.focusMessage+" · Корзина: "+state.trashMessage).font(.system(size:12)).foregroundStyle(ash)
+                    Text("Разрешения и музыка изменяются только здесь по вашему выбору.").font(.system(size:12)).foregroundStyle(ash)
                 }.padding(.top,6)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
-            HStack(spacing:5) {
+            VStack(spacing:8) {
+                HStack(spacing:8) {
                 Button("Папка приложений") { state.chooseWorkspace() }.buttonStyle(.plain).help("Выбрать папку с приложениями и локальным артом; не рабочий проект")
                 Button("Обновить") { state.refresh();state.message="Список обновлён" }.buttonStyle(.plain)
+                }
+                HStack(spacing:8) {
                 Spacer()
                 Button("Скрыть",action:state.hide).buttonStyle(.plain)
                 Button("Закрыть",action:state.quit).buttonStyle(.plain).foregroundStyle(chalk)
-            }.font(.system(size:10,weight:.medium,design:.monospaced))
-            Text(state.message).font(.system(size:9,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
+                }
+            }.font(.system(size:12,weight:.medium,design:.monospaced))
+            Text(state.message).font(.system(size:12,design:.monospaced)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
         }.padding(15)
          .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
          .foregroundStyle(chalk)
         }.background(graphite)
+        }
+        }.onExitCommand { chargingClock=false }
     }
 }
 struct MascotPosition:Equatable {
@@ -2019,5 +2036,6 @@ if CommandLine.arguments.contains("--preview-test") {
 }
 if CommandLine.arguments.contains("--seasonal-preview"){exit(MainActor.assumeIsolated{seasonalPreview()} ? 0:1)}
 if CommandLine.arguments.contains("--seasonal-test"){exit(seasonalSelfTest() ? 0:1)}
-if CommandLine.arguments.contains("--self-test") {exit(selfTest() && seasonalSelfTest() ? 0:1)}
+if CommandLine.arguments.contains("--charging-clock-preview"){exit(chargingClockPreview() ? 0:1)}
+if CommandLine.arguments.contains("--self-test") {exit(selfTest() && seasonalSelfTest() && chargingClockTests() ? 0:1)}
 let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.run()

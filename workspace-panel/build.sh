@@ -9,6 +9,7 @@ cp "$BASE/Info.plist" "$APP/Contents/Info.plist"
 ASSETS="$BASE/../pixel-icons"
 cp "$ASSETS/Source-Pixel-32/"*.png "$APP/Contents/Resources/Icons/"
 cp "$ASSETS/Extension-Source-Pixel-32/"*.png "$APP/Contents/Resources/Icons/"
+cp "$BASE/ExtraIcons/"*.png "$APP/Contents/Resources/Icons/"
 xcrun swiftc -parse-as-library -O -target arm64-apple-macos13.0 "$BASE/Launcher.swift" -o "$APP/Contents/MacOS/MacintoshWorkspacePanel" -framework SwiftUI -framework AppKit
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"

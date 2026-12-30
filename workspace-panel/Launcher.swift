@@ -100,18 +100,51 @@ struct LauncherResolver {
     }
 }
 
+struct DockFavorites {
+    static let maxCount = 8
+    static let preferredIcons = ["macintosh-focus", "calendar", "notes", "clock", "calculator", "settings", "photos", "camera", "reminders"]
+    static func defaults(_ entries:[LauncherEntry])->[String] {
+        Array(preferredIcons.compactMap { icon in entries.first { $0.kind == .appAlias && $0.icon == icon }?.id }.prefix(maxCount))
+    }
+    static func validated(_ ids:[String], entries:[LauncherEntry])->[String] {
+        let eligible=Set(entries.filter{$0.kind == .appAlias}.map(\.id))
+        var seen=Set<String>()
+        return Array(ids.filter{eligible.contains($0) && seen.insert($0).inserted}.prefix(maxCount))
+    }
+    static func toggled(_ id:String, ids:[String], entries:[LauncherEntry])->[String] {
+        var safe=validated(ids,entries:entries)
+        if let i=safe.firstIndex(of:id){safe.remove(at:i)}
+        else if safe.count<maxCount && entries.contains(where:{$0.id==id && $0.kind == .appAlias}){safe.append(id)}
+        return safe
+    }
+    static func frame(in visible:NSRect, height:CGFloat=110)->NSRect {
+        let width=min(800,max(0,visible.width-32))
+        let h=min(height,max(0,visible.height-24))
+        return NSRect(x:visible.midX-width/2,y:visible.minY+12,width:width,height:h)
+    }
+}
 @MainActor final class LauncherModel: ObservableObject {
     @Published var entries:[LauncherEntry]
     @Published var allSpaces=true
     @Published var message:String
+    @Published private(set) var dockIDs:[String]
+    @Published var dockEnabled:Bool {didSet{prefs?.set(dockEnabled,forKey:"graphiteDockEnabledV1");onDock?(dockEnabled)}}
+    private let prefs:UserDefaults?
+    var onDock:((Bool)->Void)?
+    var onShowMain:(()->Void)?
     let resolver:LauncherResolver
     let iconDirectory:URL
     let demo:Bool
     var onHide:(()->Void)?
     var onSpaces:((Bool)->Void)?
-    init(entries:[LauncherEntry],root:URL,icons:URL,demo:Bool=false,message:String=""){
-        self.entries=entries;self.resolver=LauncherResolver(root:root);self.iconDirectory=icons;self.demo=demo;self.message=message
+    init(entries:[LauncherEntry],root:URL,icons:URL,demo:Bool=false,message:String="",prefs:UserDefaults?=nil){
+        self.entries=entries;self.resolver=LauncherResolver(root:root);self.iconDirectory=icons;self.demo=demo;self.message=message;self.prefs=prefs
+        dockEnabled=prefs?.bool(forKey:"graphiteDockEnabledV1") ?? false
+        dockIDs=DockFavorites.validated(prefs?.stringArray(forKey:"graphiteDockFavoritesV1") ?? DockFavorites.defaults(entries),entries:entries)
     }
+    var favorites:[LauncherEntry] {dockIDs.compactMap{id in entries.first{$0.id==id}}}
+    func toggleFavorite(_ id:String){dockIDs=DockFavorites.toggled(id,ids:dockIDs,entries:entries);prefs?.set(dockIDs,forKey:"graphiteDockFavoritesV1")}
+    func resetFavorites(){dockIDs=DockFavorites.defaults(entries);prefs?.set(dockIDs,forKey:"graphiteDockFavoritesV1")}
     func image(_ name:String)->NSImage? {guard LauncherResolver.safeGlyph(name) else{return nil};return NSImage(contentsOf:iconDirectory.appendingPathComponent(name+".png"))}
     func launch(_ entry:LauncherEntry){
         // The only call that opens an application/site: an explicit user button.
@@ -123,7 +156,8 @@ struct LauncherResolver {
 }
 struct LauncherView:View {
     @ObservedObject var model:LauncherModel
-    @State private var selected:Category? = .daily
+    @State private var selected:Category?
+    init(model:LauncherModel){self.model=model;_selected=State(initialValue:model.demo ? nil:.daily)}
     @State private var query=""
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     private let graphite=Color(red:0.105,green:0.105,blue:0.105)
@@ -134,6 +168,7 @@ struct LauncherView:View {
                 Image(systemName:"square.grid.2x2").font(.system(size:15,weight:.semibold))
                 Text("MACINTOSH  WORKSPACE").font(.system(size:15,weight:.bold,design:.monospaced))
                 Spacer();Text("\(model.entries.count) ярл.").font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary)
+                Button(action:{model.dockEnabled.toggle()}){Image(systemName:"dock.rectangle").font(.system(size:15))}.buttonStyle(.plain).help("Graphite Dock").accessibilityLabel(model.dockEnabled ? "Скрыть Graphite Dock" : "Показать Graphite Dock")
                 Button(action:{model.onHide?()}){Image(systemName:"minus.circle").font(.system(size:15))}.buttonStyle(.plain).help("Скрыть панель").accessibilityLabel("Скрыть панель")
             }
             if model.demo { categoryBar } else { ScrollView(.horizontal,showsIndicators:false){categoryBar} }
@@ -147,33 +182,79 @@ struct LauncherView:View {
         LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:6),spacing:8){
             ForEach(entries){entry in Button(action:{model.launch(entry)}){VStack(spacing:5){
                 if let image=model.image(entry.icon){Image(nsImage:image).resizable().interpolation(.none).scaledToFit().frame(width:44,height:44)}else{Image(systemName:"square.dashed").font(.system(size:25)).frame(width:44,height:44)}
-                Text(entry.label).font(.system(size:10,weight:.medium,design:.monospaced)).lineLimit(2).multilineTextAlignment(.center).frame(height:26)
-            }.frame(maxWidth:.infinity).padding(.vertical,7).background(Color.white.opacity(0.055),in:RoundedRectangle(cornerRadius:8))}.buttonStyle(.plain).help(entry.label).accessibilityLabel("Открыть \(entry.label)")}
+                Text(entry.label).font(.system(size:12,weight:.medium)).lineLimit(2).multilineTextAlignment(.center).frame(height:32)
+            }.frame(maxWidth:.infinity).padding(.vertical,7).background(Color.white.opacity(0.055),in:RoundedRectangle(cornerRadius:8))}.buttonStyle(.plain).help(entry.label) .accessibilityLabel("Открыть \(entry.label)").contextMenu{if entry.kind == .appAlias {Button(model.dockIDs.contains(entry.id) ? "Убрать из Graphite Dock" : "Добавить в Graphite Dock"){model.toggleFavorite(entry.id)}.disabled(!model.dockIDs.contains(entry.id) && model.dockIDs.count>=DockFavorites.maxCount)}}}
         }
     }
     private func categoryButton(_ category:Category?,_ name:String)->some View {
         Button(action:{if reduceMotion{selected=category}else{withAnimation(.easeInOut(duration:0.16)){selected=category}}}){
-            Text(name).font(.system(size:10,weight:.medium,design:.monospaced)).padding(.horizontal,9).padding(.vertical,7).background(selected==category ? Color.white.opacity(0.24):Color.white.opacity(0.055),in:RoundedRectangle(cornerRadius:6))
+            Text(name).font(.system(size:12,weight:.medium)).padding(.horizontal,9).padding(.vertical,7).background(selected==category ? Color.white.opacity(0.24):Color.white.opacity(0.055),in:RoundedRectangle(cornerRadius:6))
         }.buttonStyle(.plain).accessibilityAddTraits(selected==category ? .isSelected:[])
+    }
+}
+struct DockTile:View {
+    @ObservedObject var model:LauncherModel
+    let entry:LauncherEntry
+    @State private var hovered=false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body:some View {
+        Button{model.launch(entry)} label:{
+            VStack(spacing:3){
+                Group{if let icon=model.image(entry.icon){Image(nsImage:icon).resizable().interpolation(.none).scaledToFit()}else{Image(systemName:"square.dashed").font(.system(size:26))}}.frame(width:36,height:36).scaleEffect(hovered && !reduceMotion ? 1.14 : 1)
+                Text(entry.label).font(.system(size:11,weight:.semibold)).lineLimit(2).multilineTextAlignment(.center).frame(height:30)
+            }.frame(width:74,height:84).background(hovered ? Color(white:0.25):Color(white:0.13),in:RoundedRectangle(cornerRadius:7)).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(entry.label).accessibilityLabel("Открыть "+entry.label)
+        .onHover{inside in if reduceMotion{hovered=inside}else{withAnimation(.easeOut(duration:0.13)){hovered=inside}}}
+        .contextMenu{Button("Убрать из Graphite Dock"){model.toggleFavorite(entry.id)}}
+    }
+}
+struct GraphiteDockView:View {
+    @ObservedObject var model:LauncherModel
+    private var tiles:some View {HStack(spacing:5){ForEach(model.favorites){DockTile(model:model,entry:$0)};if model.favorites.isEmpty{Text("Добавьте ярлыки").font(.system(size:11,design:.monospaced)).padding(8)}}}
+    var body:some View {
+        HStack(spacing:8){
+            Button{model.onShowMain?()} label:{Image(systemName:"square.grid.2x2").font(.system(size:19,weight:.medium)).frame(width:44,height:84)}.buttonStyle(.plain).help("Все ярлыки • настройка избранного в контекстном меню").accessibilityLabel("Все ярлыки")
+            Divider().frame(height:45)
+            if model.demo { tiles } else { ScrollView(.horizontal,showsIndicators:false){tiles} }
+            Divider().frame(height:45)
+            if model.demo {Image(systemName:"ellipsis.circle").font(.system(size:18)).frame(width:44,height:84)} else {Menu{Button("Настроить избранное"){model.onShowMain?()};Button("Восстановить стандартные ярлыки"){model.resetFavorites()};Button("Скрыть Graphite Dock"){model.dockEnabled=false}} label:{Image(systemName:"ellipsis.circle").font(.system(size:18)).frame(width:44,height:84)}
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).accessibilityLabel("Настройки Graphite Dock")}
+        }.padding(9).foregroundStyle(Color(white:0.93)).background(Color(white:0.09),in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(Color(white:0.4),lineWidth:1)).padding(2)
     }
 }
 final class WorkspacePanel:NSPanel {override var canBecomeKey:Bool{true};override var canBecomeMain:Bool{true}}
 @MainActor final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
-    var panel:WorkspacePanel?;var status:NSStatusItem?;var model:LauncherModel?
+    var panel:WorkspacePanel?;var dockPanel:NSPanel?;var dockMenu:NSMenuItem?;var status:NSStatusItem?;var model:LauncherModel?
     let manifestURL:URL;let root:URL;let icons:URL
     init(manifest:URL,root:URL,icons:URL){self.manifestURL=manifest;self.root=root;self.icons=icons}
     func applicationDidFinishLaunching(_ notification:Notification){
         let entries=(try? LauncherResolver.loadManifest(at:manifestURL).entries) ?? []
         let msg=entries.isEmpty ? "Локальная карта отсутствует. Ярлыки не сканируются автоматически." : ""
-        let model=LauncherModel(entries:entries,root:root,icons:icons,message:msg);self.model=model
+        let model=LauncherModel(entries:entries,root:root,icons:icons,message:msg,prefs:.standard);self.model=model
         let p=WorkspacePanel(contentRect:NSRect(x:0,y:0,width:720,height:370),styleMask:[.titled,.closable,.fullSizeContentView,.nonactivatingPanel],backing:.buffered,defer:false)
         p.title="Macintosh Workspace";p.titleVisibility = .hidden;p.titlebarAppearsTransparent=true;p.isMovableByWindowBackground=true;p.hidesOnDeactivate=false;p.isReleasedWhenClosed=false;p.level = .floating;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.delegate=self
         p.contentView=NSHostingView(rootView:LauncherView(model:model));self.panel=p
         if let frame=NSScreen.main?.visibleFrame{p.setFrameOrigin(NSPoint(x:frame.minX+22,y:frame.minY+24))}
-        model.onHide={[weak self] in self?.hidePanel()};model.onSpaces={[weak self] value in self?.panel?.collectionBehavior=value ? [.canJoinAllSpaces,.fullScreenAuxiliary]:[]}
+        model.onHide={[weak self] in self?.hidePanel()};model.onSpaces={[weak self] value in self?.panel?.collectionBehavior=value ? [.canJoinAllSpaces,.fullScreenAuxiliary]:[];self?.dockPanel?.collectionBehavior=value ? [.canJoinAllSpaces,.ignoresCycle,.fullScreenNone]:[.ignoresCycle,.fullScreenNone]}
+        model.onDock={[weak self] enabled in self?.setDock(enabled)}
+        model.onShowMain={[weak self] in self?.panel?.orderFrontRegardless()}
         let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength);item.button?.title="MAC";item.button?.font=NSFont.monospacedSystemFont(ofSize:11,weight:.bold)
-        let menu=NSMenu();menu.addItem(NSMenuItem(title:"Показать / скрыть Macintosh Workspace",action:#selector(togglePanel),keyEquivalent:""));menu.items.last?.target=self;menu.addItem(NSMenuItem(title:"Завершить",action:#selector(quit),keyEquivalent:"q"));menu.items.last?.target=self;item.menu=menu;status=item
-        p.orderFrontRegardless()
+        let menu=NSMenu();menu.addItem(NSMenuItem(title:"Показать / скрыть Macintosh Workspace",action:#selector(togglePanel),keyEquivalent:""));menu.items.last?.target=self;let dock=NSMenuItem(title:"Graphite Dock",action:#selector(toggleDock),keyEquivalent:"");dock.target=self;dock.state=model.dockEnabled ? .on:.off;menu.addItem(dock);dockMenu=dock;menu.addItem(NSMenuItem(title:"Завершить",action:#selector(quit),keyEquivalent:"q"));menu.items.last?.target=self;item.menu=menu;status=item
+        if model.dockEnabled {setDock(true)}else{p.orderFrontRegardless()}
+    }
+    func positionDock(){guard let dock=dockPanel,let visible=NSScreen.main?.visibleFrame else{return};dock.setFrame(DockFavorites.frame(in:visible),display:true)}
+    func applicationDidChangeScreenParameters(_ notification:Notification){positionDock()}
+    @objc func toggleDock(){model?.dockEnabled.toggle()}
+    func setDock(_ enabled:Bool){
+        dockMenu?.state=enabled ? .on:.off
+        guard enabled,let model else{dockPanel?.orderOut(nil);return}
+        if dockPanel==nil{
+            let d=NSPanel(contentRect:NSRect(x:0,y:0,width:800,height:110),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            d.isReleasedWhenClosed=false;d.isOpaque=false;d.backgroundColor = .clear;d.hasShadow=true;d.hidesOnDeactivate=false;d.level = .normal
+            d.collectionBehavior=model.allSpaces ? [.canJoinAllSpaces,.ignoresCycle,.fullScreenNone]:[.ignoresCycle,.fullScreenNone]
+            d.contentView=NSHostingView(rootView:GraphiteDockView(model:model));dockPanel=d
+        }
+        positionDock();dockPanel?.orderFrontRegardless();panel?.orderOut(nil)
     }
     func windowShouldClose(_ sender:NSWindow)->Bool {hidePanel();return false}
     func hidePanel(){panel?.orderOut(nil)}
@@ -190,6 +271,7 @@ final class WorkspacePanel:NSPanel {override var canBecomeKey:Bool{true};overrid
         if CommandLine.arguments.contains("--self-test"){do{try tests();print("SELF TEST PASS")}catch{fputs("SELF TEST FAIL\n",stderr);exit(1)};return}
         if CommandLine.arguments.contains("--audit-local"){do{let m=try LauncherResolver.loadManifest(at:manifest);let r=LauncherResolver(root:root);for entry in m.entries{_ = try r.resolve(entry);guard NSImage(contentsOf:icons.appendingPathComponent(entry.icon+".png")) != nil else{throw LauncherError.invalidEntry}};print("AUDIT PASS: \(m.entries.count) exact targets and icons, no launches")}catch{fputs("AUDIT FAIL: \(error.localizedDescription)\n",stderr);exit(1)};return}
         let app=NSApplication.shared;app.setActivationPolicy(.accessory)
+        if let preview=arg("--render-dock-demo") {let synthetic=(try? LauncherResolver.loadManifest(at:manifest).entries) ?? [];let model=LauncherModel(entries:synthetic,root:root,icons:icons,demo:true);let renderer=ImageRenderer(content:GraphiteDockView(model:model).frame(width:800,height:110));renderer.scale=2;guard let image=renderer.nsImage,let t=image.tiffRepresentation,let rep=NSBitmapImageRep(data:t),let png=rep.representation(using:.png,properties:[:]) else{exit(1)};do{try png.write(to:URL(fileURLWithPath:preview),options:.withoutOverwriting);print("DOCK PREVIEW PASS")}catch{exit(1)};return}
         if let preview=arg("--render-demo") {let synthetic=(try? LauncherResolver.loadManifest(at:manifest).entries) ?? [];let model=LauncherModel(entries:synthetic,root:root,icons:icons,demo:true,message:"Предпросмотр • ничего не запускается");let renderer=ImageRenderer(content:LauncherView(model:model));renderer.scale=2;guard let image=renderer.nsImage,let t=image.tiffRepresentation,let rep=NSBitmapImageRep(data:t),let png=rep.representation(using:.png,properties:[:]) else{exit(1)};do{try png.write(to:URL(fileURLWithPath:preview),options:.withoutOverwriting);print("PREVIEW PASS")}catch{exit(1)};return}
         let delegate=AppDelegate(manifest:manifest,root:root,icons:icons);app.delegate=delegate;withExtendedLifetime(delegate){app.run()}
     }
@@ -212,6 +294,10 @@ final class WorkspacePanel:NSPanel {override var canBecomeKey:Bool{true};overrid
         let wrong=LauncherEntry(id:"a2",label:"Wrong",category:.daily,kind:.appAlias,relativePath:"Demo App",icon:"generic-app",expectedBundleID:"local.other",expectedTargetPath:real.path,expectedURL:nil);try rejected{_ = try resolver.resolve(wrong)}
         let unsafe=LauncherEntry(id:"u",label:"Bad",category:.wb,kind:.webLocation,relativePath:"Other.webloc",icon:"work",expectedBundleID:nil,expectedTargetPath:nil,expectedURL:"file:///etc/passwd");try rejected{try LauncherResolver.validate(LauncherManifest(version:1,entries:[unsafe]))}
         try PropertyListSerialization.data(fromPropertyList:["URL":"https://different.example/"],format:.xml,options:0).write(to:root.appendingPathComponent("Web.webloc"));try rejected{_ = try resolver.resolve(w)}
+        let defaults=DockFavorites.defaults([a,w]);guard defaults.isEmpty,DockFavorites.validated(["w","a","a","unknown"],entries:[a,w])==["a"],DockFavorites.toggled("a",ids:[],entries:[a,w])==["a"],DockFavorites.toggled("a",ids:["a"],entries:[a,w]).isEmpty,DockFavorites.toggled("w",ids:[],entries:[a,w]).isEmpty else{throw LauncherError.invalidEntry}
+        let f=NSRect(x:-100,y:75,width:800,height:450), d=DockFavorites.frame(in:f)
+        guard f.contains(d),d.midX==f.midX,d.minY==f.minY+12, DockFavorites.frame(in:NSRect(x:0,y:0,width:400,height:300)).width==368 else{throw LauncherError.invalidEntry}
+        print("Dock favorites validation, app-only selection, duplicate rejection and safe visible-frame geometry: OK")
         print("Synthetic alias + web resolver: OK; duplicate, traversal, wrong bundle, unsafe scheme, changed URL rejected; no apps opened")
     }
 }

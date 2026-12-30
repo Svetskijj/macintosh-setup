@@ -83,11 +83,12 @@ struct BatteryLeaseState {
     private var generation = UUID()
     private var monitor: NWPathMonitor?
     private var holdsBatteryLease=false
-    func start() {
+    func start(batteryOnly:Bool=false) {
         stop()
         let id = UUID(); generation = id
         BatteryMonitoringLease.acquire();holdsBatteryLease=true
         sampleBattery()
+        guard !batteryOnly else{return}
         let m = NWPathMonitor()
         m.pathUpdateHandler = { [weak self] path in
             let snapshot = Connection.read(path)
