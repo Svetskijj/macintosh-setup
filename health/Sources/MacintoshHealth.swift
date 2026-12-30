@@ -370,9 +370,33 @@ struct MetricIntervals {
         return total+(active?.duration ?? 0)
     }
 }
+// Explicitly approved read-only metric allowlist and deterministic deduplication.
+// This pure planner is exercised with synthetic identifiers, never health data.
+struct MetricDay:Identifiable,Equatable {
+    let date:Date;let value:Double?
+    var id:Date{date}
+    static func dates(now:Date,calendar:Calendar = .current)->[Date]{
+        let today=calendar.startOfDay(for:now)
+        return (0..<7).reversed().compactMap{calendar.date(byAdding:.day,value:-$0,to:today)}
+    }
+    static func series(_ dates:[Date],values:[Date:Double])->[MetricDay]{
+        dates.map{d in MetricDay(date:d,value:values[d].flatMap{$0.isFinite && $0>=0 ? $0:nil})}
+    }
+}
+enum MetricReadPlan {
+    static let approved:Set<String>=["steps","distance","energy","exercise","workouts","sleep","pulse","restingPulse","hrv","respiration","oxygen","vo2","speed","weight","temperature"]
+    static func validated(_ types:[(String,String?)])->[String] {
+        var keys=Set<String>(),ids=Set<String>();var result:[String]=[]
+        for (key,id) in types where approved.contains(key) {
+            guard let id,!id.isEmpty,!keys.contains(key),!ids.contains(id) else{continue}
+            keys.insert(key);ids.insert(id);result.append(key)
+        }
+        return result
+    }
+}
 #if os(iOS) || os(watchOS)
 import HealthKit
-// Read-only, requested per metric, no persisted or exported values.
+// Read-only, requested through explicit consolidated or per-metric taps; no persisted values.
 enum PhysicalMetric:String,CaseIterable,Identifiable {
     case steps,distance,energy,exercise,workouts,sleep,pulse,restingPulse,hrv,respiration,oxygen,vo2,speed,weight,temperature
     var id:String{rawValue}
@@ -396,7 +420,7 @@ enum PhysicalMetric:String,CaseIterable,Identifiable {
     }
     var isTotal:Bool{[.steps,.distance,.energy,.exercise].contains(self)}
     var unit:HKUnit {
-        switch self {case .steps:return .count();case .distance:return .meterUnit(with:.kilo);case .energy:return .kilocalorie();case .exercise:return .minute();case .hrv:return .secondUnit(with:.milli);case .oxygen:return .percent();case .vo2:return HKUnit(from:"mL/kg/min");case .speed:return .meter().unitDivided(by:.second());case .weight:return .gramUnit(with:.kilo);case .temperature:return .degreeCelsius();default:return .count().unitDivided(by:.minute())}
+        switch self {case .steps:return .count();case .distance:return .meterUnit(with:.kilo);case .energy:return .kilocalorie();case .exercise:return .minute();case .hrv:return .secondUnit(with:.milli);case .oxygen:return .percent();case .vo2:return .literUnit(with:.milli).unitDivided(by:.gramUnit(with:.kilo)).unitDivided(by:.minute());case .speed:return .meter().unitDivided(by:.second());case .weight:return .gramUnit(with:.kilo);case .temperature:return .degreeCelsius();default:return .count().unitDivided(by:.minute())}
     }
     var suffix:String {
         switch self {case .steps:return "";case .distance:return "км";case .energy:return "ккал";case .exercise:return "мин";case .hrv:return "мс";case .respiration:return "вд/мин";case .oxygen:return "%";case .vo2:return "мл/кг/мин";case .speed:return "м/с";case .weight:return "кг";case .temperature:return "°C";default:return "уд/мин"}
@@ -409,27 +433,107 @@ enum PhysicalMetric:String,CaseIterable,Identifiable {
 struct PhysicalReading {let value:String;let sampleDate:Date?}
 @MainActor final class PhysicalMetricsModel:ObservableObject {
     @Published var readings:[PhysicalMetric:PhysicalReading]=[:]
+    @Published var trends:[PhysicalMetric:[MetricDay]]=[:]
+    @Published var trendStatus:[PhysicalMetric:String]=[:]
     @Published var status:[PhysicalMetric:String]=[:]
     @Published var inProgress:PhysicalMetric?
+    @Published private(set) var batchBusy=false
+    @Published private(set) var batchRequested=false
+    @Published private(set) var batchMessage=""
     private var generation=UUID()
     private var store:HKHealthStore?
-    func clear() {generation=UUID();readings.removeAll();status.removeAll();inProgress=nil}
+    var busy:Bool {batchBusy || inProgress != nil}
+    func clear() {generation=UUID();readings.removeAll();trends.removeAll();trendStatus.removeAll();status.removeAll();inProgress=nil;batchBusy=false;batchMessage=""}
+    static func supported() -> [(PhysicalMetric,HKSampleType)] {
+        let candidates=PhysicalMetric.allCases.map{($0,$0.sampleType)}
+        let keys=MetricReadPlan.validated(candidates.map{($0.0.rawValue,$0.1?.identifier)})
+        return candidates.compactMap{m,type in guard keys.contains(m.rawValue),let type else{return nil};return(m,type)}
+    }
+    func connect() async {
+        guard !busy else{return}
+        guard HKHealthStore.isHealthDataAvailable() else{batchMessage="Apple Health недоступно на устройстве";return}
+        let types=Self.supported();guard !types.isEmpty else{batchMessage="Поддерживаемые типы недоступны";return}
+        let token=UUID();generation=token;batchBusy=true;batchRequested=false;batchMessage="Запрос разрешения…"
+        defer{if generation==token{batchBusy=false}}
+        let hk=store ?? HKHealthStore();store=hk
+        do {
+            // Exactly one Apple request for supported approved read types; no write permissions.
+            try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>(types.map{$0.1}))
+            guard generation==token else{return}
+            batchRequested=true
+            batchMessage="Запрос завершён. Разрешения выбирает Apple. Нажми «Обновить все»."
+        }catch{
+            guard generation==token else{return};batchMessage="Не удалось запросить доступ. Можно выбрать показатель отдельно."
+        }
+    }
+    func refreshAll() async {
+        guard !busy,batchRequested,HKHealthStore.isHealthDataAvailable() else{return}
+        let token=UUID();generation=token;batchBusy=true;batchMessage="Обновление…"
+        defer{if generation==token{batchBusy=false}}
+        let hk=store ?? HKHealthStore();store=hk
+        let supported=Self.supported();let lookup=Dictionary(uniqueKeysWithValues:supported.map{($0.0,$0.1)})
+        for metric in PhysicalMetric.allCases {
+            guard generation==token else{return}
+            readings[metric]=nil
+            guard let type=lookup[metric] else{status[metric]="Недоступно на устройстве";continue}
+            status[metric]="Считывание…"
+            await fetch(metric,type:type,store:hk,token:token)
+        }
+        guard generation==token else{return};batchMessage="Обновлено: \(readings.count) из \(PhysicalMetric.allCases.count) с доступными записями."
+    }
     func refresh(_ metric:PhysicalMetric) async {
-        guard inProgress==nil else{return}
-        guard HKHealthStore.isHealthDataAvailable(),let type=metric.sampleType else{status[metric]="Недоступно на устройстве";return}
+        guard !busy else{return}
+        guard HKHealthStore.isHealthDataAvailable(),let type=Self.supported().first(where:{$0.0==metric})?.1 else{status[metric]="Недоступно на устройстве";return}
         let token=UUID();generation=token;inProgress=metric;readings[metric]=nil;status[metric]="Считывание…"
         defer{if generation==token{inProgress=nil}}
         let hk=store ?? HKHealthStore();store=hk
         do {
-            try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))
+            // If not connected as a group, request only this selected metric.
+            if !batchRequested{try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))}
             guard generation==token else{return}
-            let reading=try await Self.get(metric,type,store:hk)
+            await fetch(metric,type:type,store:hk,token:token)
+        }catch{
+            guard generation==token else{return};status[metric]="Не удалось запросить доступ в Здоровье."
+        }
+    }
+    func refreshTrend(_ metric:PhysicalMetric)async {
+        guard !busy else{return}
+        guard HKHealthStore.isHealthDataAvailable(),let type=Self.supported().first(where:{$0.0==metric})?.1 as? HKQuantityType else{trendStatus[metric]="График недоступен";return}
+        let token=UUID();generation=token;inProgress=metric;trends[metric]=nil;trendStatus[metric]="Считывание…"
+        defer{if generation==token{inProgress=nil}}
+        let hk=store ?? HKHealthStore();store=hk
+        do {
+            // Same approved type; history fetched only by the explicit seven-day button.
+            if !batchRequested{try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))}
+            guard generation==token else{return}
+            let now=Date(),dates=MetricDay.dates(now:now)
+            guard let start=dates.first,let today=dates.last else{return}
+            let p=HKQuery.predicateForSamples(withStart:start,end:now,options:.strictStartDate)
+            let d=HKStatisticsCollectionQueryDescriptor(predicate:.quantitySample(type:type,predicate:p),options:metric.isTotal ? .cumulativeSum:.discreteAverage,anchorDate:today,intervalComponents:DateComponents(day:1))
+            let result=try await d.result(for:hk)
+            guard generation==token else{return}
+            var values:[Date:Double]=[:]
+            for date in dates {
+                let stat=result.statistics(for:date)
+                let q=metric.isTotal ? stat?.sumQuantity():stat?.averageQuantity()
+                if let v=q?.doubleValue(for:metric.unit){values[date]=v}
+            }
+            let series=MetricDay.series(dates,values:values)
+            trends[metric]=series
+            trendStatus[metric]=series.contains(where:{$0.value != nil}) ? (metric.isTotal ? "Сумма за день; сегодня неполный день":"Средние доступные записи за день") : "Нет доступных записей или разрешения"
+        }catch{
+            guard generation==token else{return};trendStatus[metric]="Не удалось получить график. Проверь доступ в Здоровье."
+        }
+    }
+    private func fetch(_ metric:PhysicalMetric,type:HKSampleType,store:HKHealthStore,token:UUID)async{
+        do {
+            let reading=try await Self.get(metric,type,store:store)
             guard generation==token else{return}
             readings[metric]=reading
+            // Apple intentionally does not distinguish denied read access from no records.
             status[metric]=reading==nil ? "Нет доступных записей или разрешения":"Из Apple Health"
         }catch{
-            guard generation==token else{return}
-            status[metric]="Не удалось получить данные. Проверь доступ в Здоровье."
+            guard generation==token else{return};status[metric]="Не удалось получить данные. Проверь доступ в Здоровье."
         }
     }
     static func get(_ metric:PhysicalMetric,_ type:HKSampleType,store:HKHealthStore,now:Date=Date())async throws->PhysicalReading? {
@@ -467,22 +571,49 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
         return nil
     }
 }
+struct MetricWeekGraph:View {
+    let metric:PhysicalMetric;let days:[MetricDay]
+    var body:some View {
+        let maximum=max(0.0001,days.compactMap(\.value).max() ?? 1)
+        VStack(alignment:.leading,spacing:4){
+            HStack(alignment:.bottom,spacing:2){
+                ForEach(days){day in
+                    VStack(spacing:2){Spacer(minLength:0)
+                        if let value=day.value{Rectangle().fill(GraphiteTheme.ink).frame(height:max(1,CGFloat(value/maximum)*34))}
+                        else{Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6).frame(height:2)}
+                    }.frame(maxWidth:.infinity)
+                    .accessibilityLabel(day.date.formatted(.dateTime.day().month())+", "+(day.value.map{metric.format($0)} ?? "нет записей"))
+                }
+            }.frame(height:36)
+            HStack{Text(days.first?.date.formatted(.dateTime.day().month()) ?? "");Spacer();Text("Сегодня")}.font(.caption2)
+            ForEach(days){day in HStack{Text(day.date.formatted(.dateTime.day().month()));Spacer();Text(day.value.map{metric.format($0)} ?? "—")}.font(.caption2)}
+        }
+    }
+}
 struct PhysicalMetricsView:View {
     @StateObject private var model=PhysicalMetricsModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var expanded=false
     var body:some View {
         VStack(alignment:.leading,spacing:9) {
-            Text("Только чтение выбранных показателей. Запрос по кнопке; данные не сохраняются. Набор записей зависит от устройства и источника.").font(.caption)
+            Text("Один запрос на доступ к показателям. Только чтение, обновление по кнопке; данные не сохраняются.").font(.caption)
             HealthDisclosure("Показатели Apple Health",isExpanded:$expanded){
                 VStack(alignment:.leading,spacing:8) {
+                    Button{Task{await model.connect()}}label:{Label("Подключить показатели",systemImage:"link").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(GraphiteTheme.ink).disabled(model.busy)
+                    Button{Task{await model.refreshAll()}}label:{Label("Обновить все",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(model.busy || !model.batchRequested)
+                    if !model.batchMessage.isEmpty{Text(model.batchMessage).font(.caption2)}
                     ForEach(PhysicalMetric.allCases){m in
                         VStack(alignment:.leading,spacing:4){
                             HStack{Text(m.title).font(.system(.caption,design:.monospaced)).bold();Spacer(minLength:2)}
                             Text(m.context).font(.caption2)
                             if let r=model.readings[m]{Text(r.value).font(.system(.title3,design:.monospaced)).bold();if let d=r.sampleDate{Text(d.formatted(date:.abbreviated,time:.shortened)).font(.caption2)}}
                             if let s=model.status[m]{Text(s).font(.caption2)}
-                            Button{Task{await model.refresh(m)}}label:{Label(model.readings[m]==nil ? "Показать":"Обновить",systemImage:"arrow.clockwise")}.buttonStyle(.bordered).disabled(model.inProgress != nil).accessibilityLabel("Показать: "+m.title)
+                            Button{Task{await model.refresh(m)}}label:{Label(model.readings[m]==nil ? "Показать":"Обновить",systemImage:"arrow.clockwise")}.buttonStyle(.bordered).disabled(model.busy).accessibilityLabel("Показать: "+m.title)
+                            if m.quantity != nil{
+                                Button{Task{await model.refreshTrend(m)}}label:{Label("7 дней",systemImage:"chart.bar")}.buttonStyle(.bordered).disabled(model.busy).accessibilityLabel("График 7 дней: "+m.title)
+                                if let status=model.trendStatus[m]{Text(status).font(.caption2)}
+                                if let values=model.trends[m],values.contains(where:{$0.value != nil}){MetricWeekGraph(metric:m,days:values)}
+                            }
                         }.padding(6).frame(maxWidth:.infinity,alignment:.leading).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
                     }
                     Button("Скрыть и забыть показания"){model.clear();expanded=false}.buttonStyle(.bordered)
@@ -730,6 +861,19 @@ struct MacintoshHealthApp:App{
     }
     #if os(macOS)
     static func runTests(){
+        let trendNow=Date(timeIntervalSince1970:1_800_000_000)
+        let trendDays=MetricDay.dates(now:trendNow)
+        precondition(trendDays.count==7 && trendDays.last==Calendar.current.startOfDay(for:trendNow))
+        let trend=MetricDay.series(trendDays,values:[trendDays[0]:0,trendDays[1]:12,trendDays[2]:Double.nan,trendDays[3]:-1])
+        precondition(trend[0].value==0 && trend[1].value==12 && trend[2].value==nil && trend[3].value==nil && trend[6].value==nil)
+        print("PASS: seven-day chart preserves zeros, excludes invalid data and leaves missing days blank (synthetic only)")
+
+        precondition(MetricReadPlan.approved.count==15)
+        let plan=MetricReadPlan.validated([("steps","sample.steps"),("pulse","sample.pulse"),("steps","sample.steps"),("sleep",nil),("unknown","sample.unknown"),("weight","sample.pulse")])
+        precondition(plan==["steps","pulse"])
+        precondition(MetricReadPlan.validated(MetricReadPlan.approved.sorted().map{($0,"synthetic."+$0)}).count==15)
+        print("PASS: consolidated read-only allowlist, unsupported exclusion, identifier deduplication (synthetic only)")
+
         precondition((0...4).compactMap{MoodExportMapping.valence($0)} == [-1,-0.5,0,0.5,1])
         precondition(MoodExportMapping.valence(-1)==nil && MoodExportMapping.valence(5)==nil)
         let testID=UUID(uuidString:"11111111-2222-3333-4444-555555555555")!

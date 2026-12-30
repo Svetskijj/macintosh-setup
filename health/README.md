@@ -1,4 +1,4 @@
-# Macintosh Health 1.3.1 · private offline check-in
+# Macintosh Health 1.3.2 · private offline check-in
 
 A quick local self-observation diary in the same retro visual style. This is **not a medical device, diagnostic tool, score of clinical risk, or treatment recommendation**. It does not suggest medication changes or send notifications. Optional user-selected mobile HealthKit access is described below.
 
@@ -13,7 +13,7 @@ Requires Apple Silicon macOS 14+ and Swift from Xcode or Command Line Tools. In 
 
 **Privacy:** real entries are written only after an explicit save action into the application's per-user Application Support directory, outside the source tree. Directory and file permissions are restricted. On mobile platforms the source requests local file protection and excludes the private folder from ordinary backup. This is not a promise of encryption on Mac: rely on your OS account protections, device lock and FileVault as appropriate. Exports are ordinary unencrypted files; keep them private and never commit them to Git. Removing the journal does not remove prior exports or system backup copies. If a data file is corrupted, the app does not silently overwrite it.
 
-Mac v1.3.1 public build passed a clean synthetic self-test (ordinary check-ins, exact save/reload, validation, JSON, 0600, unknown schema and corrupt-data protection, linked/broken paths, post-open folder swap rejection, permissions/target unchanged and explicit deletion). This public version uses a fresh independent local journal namespace, schema v2, and does not migrate, inspect, delete or overwrite prior versions’ historical journals. Unknown schema is rejected without modifying the record. No private migration tools or data are included.
+Mac v1.3.2 public build passed a clean synthetic self-test (ordinary check-ins, exact save/reload, validation, JSON, 0600, unknown schema and corrupt-data protection, linked/broken paths, post-open folder swap rejection, permissions/target unchanged and explicit deletion). This public version uses a fresh independent local journal namespace, schema v2, and does not migrate, inspect, delete or overwrite prior versions’ historical journals. Unknown schema is rejected without modifying the record. No private migration tools or data are included.
 
 The Mac journal does not use HealthKit. Optional mobile HealthKit metrics and selected mood export are described below. No iCloud, WatchConnectivity, external API, analytics or server. It includes a test generating only synthetic data in a new temporary directory and cleaning it up. It contains no real journal history or sample exports.
 
@@ -25,8 +25,8 @@ If all you need is a quick check-in right now, use built-in Apple Health > Menta
 
 Version 1.2: local observational 7/30-day summaries, today count and last recorded time, missing days and optional metrics are left missing rather than inferred; history loads 20 entries at a time. No diagnosis or prediction. Public source retains fresh independent schema and generic labels.
 
-Exact neutral source version 1.3.1 passed unsigned generic iOS and watchOS simulator SDK builds (no simulator launch); runtime UI not implied.
+Exact neutral source version 1.3.2 passed unsigned generic iOS and watchOS simulator SDK builds (no simulator launch); runtime UI not implied.
 
-### 1.3.1 Apple Health (optional, mobile only)
+### 1.3.2 Apple Health (optional, mobile only)
 
-Read one user-selected supported metric at a time through the official HealthKit permission sheet; no sensor values are retained, exported, or transmitted. Separate explicit confirmation on a selected mood row may request only State of Mind write permission (iOS 18+/watchOS 11+); no notes, batch export, automatic export or actual health data is included. Stable same-source sync ID limits duplicate selected writes. The local journal remains a distinct generic schema and storage namespace. Device permission is not granted by source publication; the owner must decide each system permission. Separate local physical iPhone and Watch 1.3.1 signed installations were independently verified. Runtime Health permissions were not requested and no actual data read/export was performed.
+One deliberate HealthKit permission request covers the 15 previously supported read types; after permission, select individual refresh or explicit bulk refresh. Thirteen quantity types support one-shot seven-day daily totals/means. No background read, sensor values retained, exported, or transmitted. Separate explicit confirmation on a selected mood row may request only State of Mind write permission (iOS 18+/watchOS 11+); no notes, batch export, automatic export or actual health data is included. Stable same-source sync ID limits duplicate selected writes. The local journal remains a distinct generic schema and storage namespace. Device permission is not granted by source publication; the owner must decide each system permission. Separate local physical iPhone and Watch 1.3.2 signed installations were independently verified. Runtime Health permissions were not requested and no actual data read/export was performed.
