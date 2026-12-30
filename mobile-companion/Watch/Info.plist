@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.22</string>
+	<string>0.23</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,9 +28,13 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>19</string>
+	<string>20</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Apple предоставляет полный доступ к календарям. Приложение Watch читает только выбранный месяц по кнопке; не изменяет события.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Показывать выбранные вами показатели Apple Health (до 15 категорий) только по вашей команде, без хранения показателей или передачи с устройства.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Сохранять только одну выбранную новую отметку настроения после отдельного подтверждения, без заметок, остальных шкал и показателей.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Apple предоставляет полный доступ к напоминаниям. Приложение Watch показывает выбранные списки и задачи по кнопке, только чтение.</string>
 	<key>UIAppFonts</key>

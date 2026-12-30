@@ -22,9 +22,19 @@ import SwiftUI
                 VStack(spacing:8) {
                     MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                         openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
-                    Button {openModule(.health)} label:{Label("Здоровье",systemImage:"heart.text.square").font(.caption).frame(minHeight:44)}.buttonStyle(.bordered)
-                    Button {openModule(.care)} label:{Label("Система",systemImage:"gauge").font(.caption).frame(minHeight:44)}.buttonStyle(.bordered)
-                    Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2).frame(minHeight:44)}
+                    Button {openModule(.health)} label:{
+                        Label("Здоровье",systemImage:"heart.text.square").font(.caption).frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(.bordered).accessibilityLabel("Здоровье")
+                    VStack(alignment:.leading,spacing:4){
+                        Text("Устройство").font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                        Button {openModule(.care)} label:{
+                            Label("Система",systemImage:"gauge").font(.caption).frame(maxWidth:.infinity,minHeight:44)
+                        }.buttonStyle(.bordered).accessibilityLabel("Система")
+                        Button {openModule(.settings)} label:{
+                            Label("Настройки",systemImage:"gearshape").font(.caption2).frame(maxWidth:.infinity,minHeight:44)
+                        }.buttonStyle(.bordered).accessibilityLabel("Настройки")
+                    }.accessibilityElement(children:.contain)
                     if homeModules {
                     Button{showModules.toggle()}label:{HStack{Text("Все модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}.frame(minHeight:44)}.font(.caption)
                         .accessibilityValue(showModules ? "Развёрнуто":"Свёрнуто")

@@ -56,6 +56,12 @@ import Foundation
    m.update(signal(),now:4200);check(m.pose == .idle && m.transient==nil,"no fake foreground completion")
    var other=MobilePetReactionMachine()
    other.update(signal(),now:5000);check(other.transient==nil,"cold finished timer no replay")
+   var seasonal=MobilePetReactionMachine()
+   seasonal.update(signal(),now:6000);check(seasonal.seasonal(now:6001,greeting:true),"seasonal eligible foreground event");check(seasonal.deadline==8201,"readable finite greeting")
+   check(seasonal.gesture(.double,now:6200),"touch outranks seasonal")
+   check(!seasonal.seasonal(now:6300),"seasonal cannot override touch")
+   seasonal.update(signal(level:0.1),now:6400);check(!seasonal.seasonal(now:6401),"critical rejects seasonal")
+   seasonal.update(signal(active:false),now:6500);check(!seasonal.seasonal(now:6501),"background rejects seasonal")
    print("PASS 16 gaze, invalid input, reduced motion, gesture gate/cooldown, touch priorities, actual timer/charge transitions, cancellation, stale expiration.")
  }
 }

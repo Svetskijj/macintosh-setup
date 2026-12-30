@@ -3,6 +3,9 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import CryptoKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Optional local owner-supplied atlas. No linked private image bytes are included
 /// in the public build. The fixed bundle resource names are never network paths.
@@ -176,6 +179,8 @@ struct MobilePetView: View {
     let canFollow:Bool
     let action:()->Void
     let feedback:(PetLocalGesture)->Void
+    let season:PetSeasonSnapshot?
+    @AppStorage("pet-snow-v1") private var seasonalSnow=true
     @StateObject private var artwork=MobilePetArtwork()
     @State private var visible=false
     @State private var frame=0
@@ -215,6 +220,7 @@ struct MobilePetView: View {
                 #else
                 .frame(width:180,height:195)
                 #endif
+                .overlay {if let season {PetSeasonDecoration(snapshot:season,snowEnabled:seasonalSnow,animate:animate && canFollow)}}
                 .accessibilityHidden(true)
             #if !os(watchOS)
             Text(tapShowsMode ? "Касание — режим":"Касание — питомец").font(.caption2).foregroundStyle(.secondary)
@@ -307,6 +313,33 @@ struct MobilePetScreen: View {
     let openClock:()->Void
     @State private var mode:MobilePetMode = .automatic
     @State private var reaction=MobilePetReactionMachine()
+    @AppStorage("pet-season-v1") private var seasonEnabled=true
+    @AppStorage("pet-hemisphere-v1") private var hemisphereRaw="north"
+    @AppStorage("pet-weather-v1") private var weatherRaw="calendar"
+    @AppStorage("pet-holiday-v1") private var holidayEnabled=true
+    @AppStorage("pet-last-holiday-v1") private var lastHoliday=""
+    @AppStorage("pet-brightness-v1") private var brightnessEnabled=false
+    @State private var seasonDate=Date()
+    @State private var holidayGreetingKey:String?
+    @State private var holidayGreetingReplay:Int?
+    @State private var brightnessGate=PetBrightnessGate()
+    private var seasonSnapshot:PetSeasonSnapshot? {
+        guard seasonEnabled else{return nil}
+        return PetSeasonSnapshot.at(seasonDate,hemisphere:PetHemisphere(rawValue:hemisphereRaw) ?? .north,weather:PetWeather(rawValue:weatherRaw) ?? .calendar,enabled:true,calendar:PetSeasonSnapshot.calendar())
+    }
+    private func localSeasonCheck(){
+        guard signals.active else{return};seasonDate=Date()
+        guard holidayEnabled,let key=seasonSnapshot?.holidayKey,key != lastHoliday,!signals.critical else{return}
+        if reaction.seasonal(now:now,greeting:true){holidayGreetingKey=key;holidayGreetingReplay=reaction.replay}
+    }
+    #if os(iOS)
+    private func observeBrightness(_ note:Notification){
+        guard brightnessEnabled,signals.active,let screen=note.object as? UIScreen,
+              UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).contains(where:{$0.activationState == .foregroundActive && $0.screen === screen}) else{brightnessGate.reset();return}
+        if brightnessGate.observe(Double(screen.brightness),active:true,critical:signals.critical,now:now){_ = reaction.seasonal(now:now)}
+    }
+    #endif
+
     @State private var hapticToken=0
     @AppStorage("pet-haptics-v1") private var petHaptics=false
     @State private var petMenu=false
@@ -335,7 +368,17 @@ struct MobilePetScreen: View {
             PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:{petMenu=true}) {
                 MobilePetView(pose:pose,animationAllowed:foregroundVisible,tapShowsMode:tapShowsMode,
                     replay:reaction.replay,canFollow:!signals.critical,
-                    action:{if tapShowsMode{petMenu=true}else{openGames()}},feedback:receiveGesture)
+                    action:{if tapShowsMode{petMenu=true}else{openGames()}},feedback:receiveGesture,season:seasonSnapshot)
+            }
+            if let key=holidayGreetingKey,holidayGreetingReplay==reaction.replay,
+               reaction.transient == .wave,signals.active,!signals.critical {
+                Text(Locale.preferredLanguages.first?.hasPrefix("ru")==true ? "С Новым годом!":"Happy New Year!")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isStaticText)
+                    .onAppear {
+                        // Mark only after the actual greeting is presented, not merely accepted by the machine.
+                        if signals.active,!signals.critical,holidayGreetingReplay==reaction.replay {lastHoliday=key}
+                    }
             }
             if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
             if homeClock {
@@ -358,7 +401,16 @@ struct MobilePetScreen: View {
                 },skip:{welcomeDismissed=true})
             }
         }
-        .onChange(of:signals,initial:true){_,value in reaction.update(value,now:now)}
+        .onChange(of:signals,initial:true){_,value in reaction.update(value,now:now);if value.active{localSeasonCheck()}else{brightnessGate.reset()}}
+        .task(id:signals.active){
+            guard signals.active else{return}
+            localSeasonCheck()
+            while !Task.isCancelled {do{try await Task.sleep(nanoseconds:60_000_000_000)}catch{return};guard !Task.isCancelled else{return};localSeasonCheck()}
+        }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for:UIScreen.brightnessDidChangeNotification),perform:observeBrightness)
+        .onChange(of:brightnessEnabled){_,_ in brightnessGate.reset()}
+        #endif
         .task(id:reaction.replay){
             guard let deadline=reaction.deadline else{return}
             let token=reaction.replay

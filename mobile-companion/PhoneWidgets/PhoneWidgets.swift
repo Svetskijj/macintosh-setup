@@ -349,21 +349,77 @@ struct RetroCalendarWidget: Widget {
         .supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
+/// Keep the existing Happy Mac kind and all accessory families. Home/StandBy
+/// use the same safe, static pet and the existing system-backed clock plan.
+struct PhonePetProvider:TimelineProvider {
+    func placeholder(in context:Context)->LauncherEntry{LauncherEntry(date:.now)}
+    func getSnapshot(in context:Context,completion:@escaping(LauncherEntry)->Void){completion(placeholder(in:context))}
+    func getTimeline(in context:Context,completion:@escaping(Timeline<LauncherEntry>)->Void){
+        let now=Date()
+        let home=[WidgetFamily.systemSmall,.systemMedium].contains(context.family)
+        let plan=home ? ClockWidgetPlan.entries(from:now,systemLive:ClockWidgetPlan.supportsSystemLiveTime):AccessoryDatePlan.entries(from:now)
+        completion(Timeline(entries:plan.dates.map{LauncherEntry(date:$0)},policy:.after(plan.reload)))
+    }
+}
 struct PhonePetWidget:Widget {
     var body:some WidgetConfiguration {
-        StaticConfiguration(kind:"MacintoshPetLauncher",provider:LauncherProvider()) { _ in
-            PhonePetWidgetView()
+        StaticConfiguration(kind:"MacintoshPetLauncher",provider:PhonePetProvider()) { entry in
+            PhonePetWidgetView(date:entry.date)
         }
         .configurationDisplayName("Happy Mac")
-        .description("Статичная поза питомца и быстрый переход к играм. Не показывает непроверенное текущее состояние.")
-        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
+        .description("Статичный питомец, системные часы и дата на Домой или StandBy. Нажми для игр. На старых iOS часы — обозначенный снимок времени.")
+        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
 struct PhonePetWidgetView:View {
     @Environment(\.widgetFamily) private var family
+    let date:Date
     var body:some View {
-        RetroAccessoryLauncher(family:family,action:.pet)
-            .widgetURL(petURL).containerBackground(.black,for:.widget)
+        Group {
+            if family == .systemSmall || family == .systemMedium {
+                HappyMacWidgetFace(medium:family == .systemMedium,date:date)
+            }else{RetroAccessoryLauncher(family:family,action:.pet)}
+        }.widgetURL(petURL).containerBackground(.black,for:.widget)
+    }
+}
+struct HappyMacWidgetFace:View {
+    let medium:Bool
+    let date:Date
+    private var modeText:String {
+        if ClockWidgetPlan.supportsSystemLiveTime{return "HAPPY MAC"}
+        return Locale.preferredLanguages.first?.hasPrefix("ru")==true ? "Снимок":"Snapshot"
+    }
+    private var timeDate:some View {
+        VStack(alignment:medium ? .leading:.center,spacing:2){
+            SystemClockWidgetText(snapshot:date)
+                .font(.system(size:medium ? 40:25,weight:.bold,design:.monospaced))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).widgetAccentable()
+            if #available(iOS 18.0,*) {
+                Text(.currentDate,format:.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                    .font(.system(.caption2,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.6)
+            }else{
+                Text(date,format:.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                    .font(.system(.caption2,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.6)
+            }
+            Text(modeText).font(.system(size:9,weight:.semibold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.6)
+        }
+    }
+    var body:some View {
+        Group {
+            if medium {
+                HStack(spacing:10){
+                    StaticWidgetPet().frame(maxWidth:112,maxHeight:.infinity)
+                    timeDate.frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }else{
+                VStack(spacing:3){
+                    StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
+                    timeDate.frame(maxWidth:.infinity)
+                }
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        .accessibilityElement(children:.combine)
+        .accessibilityHint(Locale.preferredLanguages.first?.hasPrefix("ru")==true ? "Открыть питомца и игры":"Open pet and games")
     }
 }
 // MARK: - Macintosh module palette (existing Tools widget kind)
@@ -379,7 +435,7 @@ struct ModulePaletteItem:Identifiable {
         .init(route:"photos",title:"Фото",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFFE0, 0x07FFFFE0, 0x06000060, 0x06380060, 0x067C0060, 0x067C0060, 0x067C0060, 0x06380060, 0x06000060, 0x06020460, 0x06070C60, 0x060F8E60, 0x061F9E60, 0x061FDE60, 0x063FFF60, 0x067FFF60, 0x06FFFFE0, 0x07FFFFE0, 0x07FFFFE0, 0x07FFFFE0, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
         .init(route:"clock",title:"Часы",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000FE000, 0x003FF800, 0x00711C00, 0x01C00700, 0x01818300, 0x03018180, 0x060180C0, 0x060180C0, 0x0C018060, 0x0C018060, 0x0C038060, 0x0E038060, 0x0C03C060, 0x0C007060, 0x0C001C60, 0x060004C0, 0x060000C0, 0x03000180, 0x01800300, 0x01C00700, 0x00701C00, 0x003FF800, 0x000FE000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
         .init(route:"pet",title:"Happy Mac",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFE00, 0x07FFFF00, 0x06000780, 0x060005C0, 0x067FE4E0, 0x06402460, 0x0650A460, 0x06402460, 0x06402460, 0x06402460, 0x0650A460, 0x064F2460, 0x06402460, 0x067FE460, 0x06000460, 0x06000460, 0x0673E460, 0x0673E460, 0x06000460, 0x07FFFFE0, 0x060003C0, 0x07FFFF00, 0x07FFFE00, 0x01F07800, 0x00007800, 0x00000000, 0x00000000]),
-        .init(route:"bro",title:"Ассистент",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFE00, 0x07FFFF00, 0x06000780, 0x1E0005D8, 0x1E7FE4F8, 0x06402460, 0x0650A460, 0x06402460, 0x06402460, 0x06402460, 0x0650A460, 0x064F2460, 0x06402460, 0x067FE460, 0x06000460, 0x06000460, 0x0673E460, 0x0673E460, 0x06000460, 0x07FFFFE0, 0x060003C0, 0x07FFFF00, 0x07FFFE00, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"timer",title:"Таймер",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03FFFFC0, 0x03FFFFC0, 0x00C00300, 0x00C00300, 0x007FFE00, 0x006FF600, 0x0037EC00, 0x0033CC00, 0x00181800, 0x00181800, 0x000DB000, 0x000C3000, 0x000C3000, 0x000DB000, 0x00181800, 0x00199800, 0x00300C00, 0x0033CC00, 0x0067E600, 0x006FF600, 0x00DFFB00, 0x00C00300, 0x03FFFFC0, 0x03FFFFC0, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
         .init(route:"notes",title:"Блокнот",rows:[0x00000000, 0x00000000, 0x00000000, 0x00301800, 0x00301800, 0x01FFFFC0, 0x01FFFFC0, 0x01B018C0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01FFFFC0, 0x01FFFFC0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x01FFFFC0, 0x01FFFFC0, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
         .init(route:"reminders",title:"Напоминания",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
         .init(route:"settings",title:"Настройки",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00008000, 0x0001E000, 0x0041E000, 0x0063F000, 0x00FFFF00, 0x00FFFFC0, 0x00FFFF80, 0x00FC3F80, 0x00FB9F00, 0x07F44F00, 0x07E82780, 0x0FE827C0, 0x0FE827E0, 0x01E447E0, 0x00F38FE0, 0x00F81F00, 0x01FC3F00, 0x01FFFF00, 0x03FFFF00, 0x00FFFF00, 0x000FC600, 0x00078200, 0x00078000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),

@@ -18,7 +18,7 @@ def config(name, settings):
     v=[obj(name+c,"XCBuildConfiguration",buildSettings={**settings,"SWIFT_OPTIMIZATION_LEVEL":"-Onone" if c=="Debug" else "-O"},name=c) for c in ["Debug","Release"]]
     return obj(name+"configs","XCConfigurationList",buildConfigurations=v,defaultConfigurationIsVisible=0,defaultConfigurationName="Release")
 def info(folder, ext=False, watch=False):
-    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer" if ext else "Macintosh","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.22","CFBundleVersion":"19"}
+    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer" if ext else "Macintosh","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.23","CFBundleVersion":"20"}
     if folder=="Keyboard":
         base["CFBundleDisplayName"]="Macintosh Keyboard"
         base["NSExtension"]={"NSExtensionPointIdentifier":"com.apple.keyboard-service","NSExtensionPrincipalClass":"$(PRODUCT_MODULE_NAME).GraphiteKeyboardController","NSExtensionAttributes":{"PrimaryLanguage":"ru-RU","IsASCIICapable":True,"PrefersRightToLeft":False,"RequestsOpenAccess":False}}
@@ -34,12 +34,17 @@ def info(folder, ext=False, watch=False):
             NSRemindersFullAccessUsageDescription="Apple предоставляет полный доступ к Напоминаниям (чтение и запись). Приложение показывает выбранные списки и создаёт, переименовывает или отмечает задачи только по вашему отдельному подтверждению; без удаления и копирования данных.")
     if folder in ("Phone","Watch","Keyboard"):
         base["UIAppFonts"]=["GraphitePixelDisplay-Regular.ttf"]
+    # HealthKit is optional; the application remains usable on devices where
+    # Health data is unavailable. Only the two host targets receive purpose strings.
+    if folder in ("Phone","Watch"):
+        base["NSHealthShareUsageDescription"]="Показывать выбранные вами показатели Apple Health (до 15 категорий) только по вашей команде, без хранения показателей или передачи с устройства."
+        base["NSHealthUpdateUsageDescription"]="Сохранять только одну выбранную новую отметку настроения после отдельного подтверждения, без заметок, остальных шкал и показателей."
     with open(P/folder/"Info.plist","wb") as f: plistlib.dump(base,f)
 targetdefs=[
-    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/MobilePetView.swift","Shared/LiveAttributes.swift","Shared/ToolboxCore.swift","Shared/EmbeddedToolboxView.swift","Shared/GraphiteNotesCore.swift","Shared/GraphiteNotesView.swift","Shared/HubHealth.swift","Shared/HubHealthTransfer.swift","Shared/HubCareCore.swift","Shared/HubCareView.swift","Shared/CompanionSettings.swift","Shared/GraphiteCalendarModule.swift","Shared/GraphiteRemindersModule.swift","Shared/HMPGame.swift","Shared/HappyMacPlayground.swift","Shared/PlaygroundSprite.swift","Shared/BroCore.swift","Shared/BroMobileView.swift","Phone/CameraView.swift","Phone/CameraGate.swift","Phone/VideoCameraView.swift","Phone/SelectedPhotosView.swift","Phone/KeyboardGuideView.swift","Shared/GraphiteKeyboardCore.swift"]),
+    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/PetSeason.swift","Shared/PetSeasonView.swift","Shared/MobilePetView.swift","Shared/LiveAttributes.swift","Shared/ToolboxCore.swift","Shared/EmbeddedToolboxView.swift","Shared/GraphiteNotesCore.swift","Shared/GraphiteNotesView.swift","Shared/HubHealth.swift","Shared/HubHealthTransfer.swift","Shared/HubCareCore.swift","Shared/HubCareView.swift","Shared/CompanionSettings.swift","Shared/GraphiteCalendarModule.swift","Shared/GraphiteRemindersModule.swift","Shared/HMPGame.swift","Shared/HappyMacPlayground.swift","Shared/PlaygroundSprite.swift","Shared/BroCore.swift","Shared/BroMobileView.swift","Phone/CameraView.swift","Phone/CameraGate.swift","Phone/VideoCameraView.swift","Phone/SelectedPhotosView.swift","Phone/KeyboardGuideView.swift","Shared/GraphiteKeyboardCore.swift"]),
     ("Macintosh Phone Widgets","PhoneWidgets","appex","ios",["PhoneWidgets/PhoneWidgets.swift","Shared/LiveAttributes.swift","Shared/WidgetPet.swift"]),
     ("Macintosh Keyboard","Keyboard","appex","ios",["Keyboard/GraphiteKeyboardController.swift","Shared/GraphiteKeyboardCore.swift"]),
-    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/MobilePetView.swift","Shared/ToolboxCore.swift","Shared/EmbeddedToolboxView.swift","Shared/GraphiteNotesCore.swift","Shared/GraphiteNotesView.swift","Shared/HubHealth.swift","Shared/HubHealthTransfer.swift","Shared/HubCareCore.swift","Shared/HubCareView.swift","Shared/CompanionSettings.swift","Shared/GraphiteCalendarModule.swift","Shared/GraphiteRemindersModule.swift","Shared/HMPGame.swift","Shared/HappyMacPlayground.swift","Shared/PlaygroundSprite.swift","Shared/BroCore.swift","Shared/BroMobileView.swift"]),
+    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/PetSeason.swift","Shared/PetSeasonView.swift","Shared/MobilePetView.swift","Shared/ToolboxCore.swift","Shared/EmbeddedToolboxView.swift","Shared/GraphiteNotesCore.swift","Shared/GraphiteNotesView.swift","Shared/HubHealth.swift","Shared/HubHealthTransfer.swift","Shared/HubCareCore.swift","Shared/HubCareView.swift","Shared/CompanionSettings.swift","Shared/GraphiteCalendarModule.swift","Shared/GraphiteRemindersModule.swift","Shared/HMPGame.swift","Shared/HappyMacPlayground.swift","Shared/PlaygroundSprite.swift","Shared/BroCore.swift","Shared/BroMobileView.swift"]),
     ("Macintosh Watch Widgets","WatchWidgets","appex","watch",["WatchWidgets/WatchWidgets.swift","Shared/WidgetPet.swift"])
 ]
 files={}
@@ -70,7 +75,11 @@ for name,folder,suffix,platform,sources in targetdefs:
     isapp=suffix=="app"; ios=platform=="ios"
     settings={"PRODUCT_NAME":"$(TARGET_NAME)","PRODUCT_BUNDLE_IDENTIFIER":("local.macintoshtimer.phone" if ios else "local.macintoshtimer.watch")+("" if isapp else ".keyboard" if folder=="Keyboard" else ".widgets"),"INFOPLIST_FILE":folder+"/Info.plist","CODE_SIGN_STYLE":"Automatic","SDKROOT":"iphoneos" if ios else "watchos","SWIFT_VERSION":"5.0","GENERATE_INFOPLIST_FILE":"NO","SUPPORTED_PLATFORMS":"iphoneos iphonesimulator" if ios else "watchos watchsimulator","TARGETED_DEVICE_FAMILY":"1,2" if ios else "4","SKIP_INSTALL":"NO" if isapp else "YES","LD_RUNPATH_SEARCH_PATHS":["$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks"]}
     settings["IPHONEOS_DEPLOYMENT_TARGET" if ios else "WATCHOS_DEPLOYMENT_TARGET"]="17.0" if ios else "10.0"
-    if isapp: settings["ASSETCATALOG_COMPILER_APPICON_NAME"]="AppIcon"
+    if isapp:
+        settings["ASSETCATALOG_COMPILER_APPICON_NAME"]="AppIcon"
+        settings["CODE_SIGN_ENTITLEMENTS"]="HubHealthKit.entitlements"
+        settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"]=["$(inherited)","HUB_HEALTHKIT_ENABLED"]
+
     if not isapp: settings["APPLICATION_EXTENSION_API_ONLY"]="YES"
     if ios: settings["SUPPORTS_MACCATALYST"]="NO"
     phases=[]
@@ -94,7 +103,8 @@ for name,folder,suffix,platform,sources in targetdefs:
             deps.append(obj("dep:"+other,"PBXTargetDependency",target=ident("target:"+other),targetProxy=proxy))
         phases.append(obj("extensions:"+name,"PBXCopyFilesBuildPhase",buildActionMask=2147483647,dstPath="",dstSubfolderSpec=13,files=builds,name="Embed App Extensions",runOnlyForDeploymentPostprocessing=0))
     targids.append(obj("target:"+name,"PBXNativeTarget",buildConfigurationList=config(name,settings),buildPhases=phases,buildRules=[],dependencies=deps,name=name,productName=name,productReference=products[name],productType="com.apple.product-type.application" if isapp else "com.apple.product-type.app-extension"))
-obj("project","PBXProject",attributes={"LastSwiftUpdateCheck":"1600","LastUpgradeCheck":"1600","BuildIndependentTargetsInParallel":"YES"},buildConfigurationList=config("project",{"CLANG_ENABLE_MODULES":"YES","SWIFT_VERSION":"5.0"}),compatibilityVersion="Xcode 14.0",developmentRegion="en",hasScannedForEncodings=0,knownRegions=["en","Base"],mainGroup=rootgroup,productRefGroup=productgroup,projectDirPath="",projectRoot="",targets=targids)
+obj("project","PBXProject",attributes={"LastSwiftUpdateCheck":"1600","LastUpgradeCheck":"1600","BuildIndependentTargetsInParallel":"YES",
+    "TargetAttributes":{ident("target:"+name):{"SystemCapabilities":{"com.apple.HealthKit":{"enabled":1}}} for name,folder,suffix,platform,sources in targetdefs if suffix=="app"}},buildConfigurationList=config("project",{"CLANG_ENABLE_MODULES":"YES","SWIFT_VERSION":"5.0"}),compatibilityVersion="Xcode 14.0",developmentRegion="en",hasScannedForEncodings=0,knownRegions=["en","Base"],mainGroup=rootgroup,productRefGroup=productgroup,projectDirPath="",projectRoot="",targets=targids)
 (X/"project.pbxproj").write_text("// !$*UTF8*$!\n"+value({"archiveVersion":1,"classes":{},"objectVersion":56,"objects":objs,"rootObject":project})+"\n")
 for name,folder,suffix,platform,sources in targetdefs:
     if suffix!="app": continue

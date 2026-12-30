@@ -1,6 +1,6 @@
-# Mobile 0.22: объединённые модули, безопасность и QA
+# Mobile 0.23 (build 20): объединённые модули, безопасность и QA
 
-Обычная сборка сохраняет существующие bundle IDs, не включает HealthKit entitlement, usage strings или compile flag HUB_HEALTHKIT_ENABLED. Любое будущее включение требует отдельно проверенной конфигурации host Phone/Watch, соответствующего профиля, нового персонального системного разрешения и повторной проверки доступности Apple Health. Widgets/keyboard не получают HealthKit. Официально: https://developer.apple.com/documentation/xcode/configuring-healthkit-access и https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data . Никакой реальной HealthKit авторизации/чтения/записи не проверялось.
+Версия 0.23 сохраняет существующие bundle IDs и включает только HealthKit capability существующих host Phone/Watch, честные usage strings и compile flag HUB_HEALTHKIT_ENABLED. Активированная возможность требует соответствующего профиля и отдельного персонального системного разрешения после установки; разрешение старого standalone Health не передаётся. Widgets/keyboard не получают HealthKit. Официально: https://developer.apple.com/documentation/xcode/configuring-healthkit-access и https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data . Никакой реальной HealthKit авторизации/чтения/записи не проверялось.
 
 ## Перенос
 
@@ -22,3 +22,5 @@ Health доступен только явным нажатием, URL/App Intent
 Используются только отдельные временные синтетические fixtures. Generic unsigned Release SDK checks on Macintosh Phone and Macintosh Watch: compile project with CODE_SIGNING_ALLOWED=NO and generic iOS Simulator/watchOS Simulator destinations. Developer-signed 0.22 build 19 installation independently verified on physical iPhone and Apple Watch; existing identities/entitlements retained. No actual 0.22 UI launch, runtime health permission/data access, actual migration, or widget/complication placement verified. No distribution or medical claim. The privacy cover was also rendered in a native offscreen Mac host with synthetic content: inactive/background opaque frames matched. No human SUS claim.
 
 Required-reason candidate review: own defaults CA92.1, in-app elapsed 35F9.1, displayed disk space 85F4.1, own files C617.1, user-selected file metadata Phone only 3B52.1. Complete target-by-target review required before distribution; no unsupported tracking/collection declaration. https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype
+
+Отдельная подписанная локальная сборка 0.23 build 20 установлена на физические iPhone и Apple Watch, что было независимо подтверждено; это не подтверждает запуск, доступ к данным, перенос или фактическое размещение виджетов. Нейтральный исходник не включает частные изображения, профиль подписи или данные.

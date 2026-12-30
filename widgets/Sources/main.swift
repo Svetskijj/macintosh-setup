@@ -31,21 +31,21 @@ struct CPUCounter {
     }
 }
 enum Links:String,CaseIterable,Identifiable {
-    case wb,pet,care
+    case work,pet,care
     var id:String{rawValue}
-    var title:String {switch self{case .wb:return "WB";case .pet:return "Питомец";case .care:return "Уход"}}
-    var symbol:String {switch self{case .wb:return "shippingbox";case .pet:return "desktopcomputer";case .care:return "wrench.and.screwdriver"}}
-    var bundle:String? {switch self{case .wb:return nil;case .pet:return "local.happymac.companion.public";case .care:return "local.macintosh.systemcare.public"}}
-    var relativePath:String? {switch self{case .wb:return nil;case .pet:return "companion/Happy Mac Companion.app";case .care:return "system-care/Macintosh System Care.app"}}
+    var title:String {switch self{case .work:return "Работа";case .pet:return "Питомец";case .care:return "Уход"}}
+    var symbol:String {switch self{case .work:return "rectangle.grid.2x2";case .pet:return "desktopcomputer";case .care:return "wrench.and.screwdriver"}}
+    var bundle:String? {switch self{case .work:return "local.macintosh.workspace-panel";case .pet:return "local.happymac.companion.public";case .care:return "local.macintosh.systemcare.public"}}
+    var relativePath:String? {switch self{case .work:return "workspace-panel/Macintosh Workspace Panel.app";case .pet:return "companion/Happy Mac Companion.app";case .care:return "system-care/Macintosh System Care.app"}}
+    func accepts(_ identifier:String?)->Bool {guard let bundle else{return false};return identifier==bundle}
     func open() {
-        if self == .wb {if let url=URL(string:"https://seller.wildberries.ru/card-main/all-goods"){NSWorkspace.shared.open(url)};return}
         guard let bundle else{return}
         if let app=NSRunningApplication.runningApplications(withBundleIdentifier:bundle).first(where:{!$0.isTerminated}) {app.activate(options:[]);return}
         let known=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle)
         let ownFolder=Bundle.main.bundleURL.deletingLastPathComponent()
         let root=ownFolder.lastPathComponent=="widgets" ? ownFolder.deletingLastPathComponent() : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Macintosh Setup",isDirectory:true)
         let fallback=relativePath.map{root.appendingPathComponent($0)}
-        if let url=[known,fallback].compactMap({$0}).first(where:{Bundle(url:$0)?.bundleIdentifier==bundle}){NSWorkspace.shared.openApplication(at:url,configuration:NSWorkspace.OpenConfiguration(),completionHandler:nil)}
+        if let url=[known,fallback].compactMap({$0}).first(where:{accepts(Bundle(url:$0)?.bundleIdentifier)}){NSWorkspace.shared.openApplication(at:url,configuration:NSWorkspace.OpenConfiguration(),completionHandler:nil)}
     }
 }
 final class Model:ObservableObject {
@@ -159,7 +159,7 @@ final class Delegate:NSObject,NSApplicationDelegate,NSMenuDelegate {
 }
 if CommandLine.arguments.contains("--self-test"){
     guard CPUCounter.delta([100,100,100,100],[120,120,160,100])==40, CPUCounter.delta(nil,[0,0,0,0])==nil,
-          CPUCounter.delta([1,1,1,1],[1,1,1,1])==nil,Model(prefs:nil).clock==false else{exit(1)}
+          CPUCounter.delta([1,1,1,1],[1,1,1,1])==nil,Model(prefs:nil).clock==false, Links.allCases.count==3, Links.work.title=="Работа", Links.work.accepts("local.macintosh.workspace-panel"), !Links.work.accepts(nil), !Links.work.accepts("com.example.other") else{exit(1)}
     _=NSApplication.shared;NSApp.setActivationPolicy(.prohibited)
     let model=Model(prefs:nil);model.reading=Reading(battery:62,charging:true,cpu:27)
     let host=NSHostingController(rootView:Dashboard(model:model,hide:{},open:{_ in}))
@@ -168,7 +168,7 @@ if CommandLine.arguments.contains("--self-test"){
     panel.isReleasedWhenClosed=false;panel.contentViewController=host;panel.setContentSize(NSSize(width:248,height:230));host.view.layoutSubtreeIfNeeded()
     guard let rep=host.view.bitmapImageRepForCachingDisplay(in:host.view.bounds),!panel.isVisible else{exit(1)}
     host.view.cacheDisplay(in:host.view.bounds,to:rep);panel.close()
-    print("PASS: real dashboard hidden render, CPU counter delta/missing data, clock default off, no links opened.")
+    print("PASS: real dashboard hidden render, CPU counter delta/missing data, clock default off, generic workspace exact ID, no links opened.")
     exit(0)
 }
 let app=NSApplication.shared;let delegate=Delegate();app.delegate=delegate;app.run()

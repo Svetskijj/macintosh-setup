@@ -30,6 +30,8 @@ import Foundation
         _=ModuleLaunchRouter.shared.consume(actual)
     }
     precondition(ModulePaletteItem.all.count==12 && Set(ModulePaletteItem.all.map{$0.route}).count==12)
+    precondition(ModulePaletteItem.all[5].route=="timer" && ModulePaletteItem.all[5].title=="Таймер")
+    precondition(ModulePaletteItem.all.allSatisfy{!["bro","health","care"].contains($0.route)})
     for item in ModulePaletteItem.all {
         precondition(item.rows.count==32)
         precondition(MobileRoute.parse(item.url,expectedScheme:"macintoshcompanion")?.rawValue==item.route)

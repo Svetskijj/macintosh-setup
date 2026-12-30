@@ -280,6 +280,7 @@ struct CompanionSettingsView: View {
             hint("Только фон главного экрана и настроек Macintosh. Шрифты и системный интерфейс Apple не меняются.")
         case .pet:
             Toggle("Движение питомца",isOn:$petMotion)
+            PetSeasonSettings()
             Toggle("Вибрация при жестах",isOn:$petHaptics)
             hint("Только локальные явные касания питомца; поддержка обратной связи зависит от устройства. По умолчанию выключено.")
             Toggle("Заряд и сеть",isOn:$statusStrip)

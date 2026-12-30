@@ -29,11 +29,15 @@ import AppIntents
               VStack(spacing: 14) {
                 MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                     openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
-                AccessibleModuleGrid {
-                    moduleButton("Здоровье","heart.text.square",.health)
-                    moduleButton("Система","gauge.with.dots.needle.67percent",.care)
-                }
-                moduleButton("Настройки","gearshape",.settings)
+                moduleButton("Здоровье","heart.text.square",.health)
+                VStack(alignment:.leading,spacing:6) {
+                    Text("Устройство").font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    AccessibleModuleGrid {
+                        moduleButton("Система","gauge.with.dots.needle.67percent",.care)
+                        moduleButton("Настройки","gearshape",.settings)
+                    }
+                }.accessibilityElement(children:.contain)
                 if homeModules {
                 Button{showModuleList.toggle()}label:{
                     HStack{Label("Все модули",systemImage:"square.grid.2x2");Spacer();Image(systemName:showModuleList ? "chevron.up":"chevron.down")}
@@ -96,7 +100,7 @@ import AppIntents
                 .font(.system(.caption,design:.monospaced))
                 .lineLimit(2)
                 .frame(maxWidth:.infinity,minHeight:44)
-        }.buttonStyle(.bordered).tint(.white)
+        }.buttonStyle(.bordered).tint(.white).accessibilityLabel(title)
     }
     @MainActor private func openModule(_ requested:MobileRoute){
         let route=AssistantPreferences.destination(requested,visible:showAssistant)

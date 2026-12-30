@@ -429,7 +429,7 @@ enum HoverPolicy {
     static func mayCollapse(pinned:Bool,seeking:Bool,inside:Bool)->Bool {!pinned && !seeking && !inside}
     static func mayExpand(inside:Bool,suppressed:Bool)->Bool {inside && !suppressed}
 }
-enum QuickAction {case wb,health,studio,monitor,systemCare}
+enum QuickAction {case work,health,studio,monitor,systemCare}
 enum QuickAppLocation {
     static func root(documents: URL?, islandBundle: URL) -> URL? {
         let folder=islandBundle.deletingLastPathComponent()
@@ -439,6 +439,7 @@ enum QuickAppLocation {
     static func destination(_ target:QuickAction,documents: URL?,islandBundle:URL)->(URL,String)? {
         guard let base=root(documents:documents,islandBundle:islandBundle) else{return nil}
         switch target {
+        case .work:return (base.appendingPathComponent("workspace-panel/Macintosh Workspace Panel.app"),"local.macintosh.workspace-panel")
         case .health:return (base.appendingPathComponent("health/Macintosh Health.app"),"local.macintosh.health.publicjournal")
         case .studio:return (base.appendingPathComponent("studio/Macintosh Studio Native.app"),"local.pixelstudio.public")
         case .systemCare:return (base.appendingPathComponent("system-care/Macintosh System Care.app"),"local.macintosh.systemcare.public")
@@ -454,11 +455,11 @@ final class IslandState: ObservableObject {
     private var lastCPUTicks:HostCPUTicks?
     @Published var expanded = false
     @Published var notchAttached=false
-    @Published var sideClock = true {
+    @Published var sideClock = false {
         didSet { preferences?.set(sideClock, forKey: "showSideClock") }
     }
     @Published var menuClockStatus="Часы в меню: ожидание"
-    @Published var menuClock = true {
+    @Published var menuClock = false {
         didSet { preferences?.set(menuClock, forKey:"showPixelMenuClock") }
     }
     @Published var allSpaces = true {
@@ -533,9 +534,9 @@ final class IslandState: ObservableObject {
     
     init(startClock: Bool = true, preferences: UserDefaults? = .standard) {
         self.preferences = preferences
-        self.sideClock = preferences?.object(forKey: "showSideClock") as? Bool ?? true
+        self.sideClock = preferences?.object(forKey: "showSideClock") as? Bool ?? false
         self.allSpaces = preferences?.object(forKey: "showAllSpaces") as? Bool ?? true
-        self.menuClock = preferences?.object(forKey: "showPixelMenuClock") as? Bool ?? true
+        self.menuClock = preferences?.object(forKey: "showPixelMenuClock") as? Bool ?? false
         // Restore only a preference saved after explicit enable AND actual signal.
         self.rhythmConsentRemembered=preferences?.bool(forKey:"autoMusicRhythmConsent") ?? false
         if rhythmConsentRemembered {
@@ -934,7 +935,6 @@ final class IslandState: ObservableObject {
         }
     }
     func openQuick(_ target:QuickAction) {
-        if target == .wb { _=NSWorkspace.shared.open(URL(string:"https://seller.wildberries.ru/card-main/all-goods")!);return }
         if target == .monitor {OptimizationMetrics.open("com.apple.ActivityMonitor");return}
         let fm=FileManager.default
         let documents=fm.urls(for:.documentDirectory,in:.userDomainMask).first
@@ -1369,7 +1369,7 @@ struct IslandView: View {
                 }
                 }
                 HStack(spacing:6) {
-                    Button {state.openQuick(.wb)} label:{Image(systemName:"bag")}.help("Личный кабинет WB").accessibilityLabel("WB")
+                    Button {state.openQuick(.work)} label:{Image(systemName:"briefcase")}.help("Открыть рабочее пространство").accessibilityLabel("Работа")
                     Button {state.openQuick(.health)} label:{Image(systemName:"heart")}.help("Открыть Macintosh Health, не читать записи").accessibilityLabel("Macintosh Health")
                     Button {state.openQuick(.studio)} label:{Image(systemName:"paintbrush")}.help("Открыть Macintosh Studio").accessibilityLabel("Macintosh Studio")
                     Button {state.openQuick(.monitor)} label:{Image(systemName:"waveform.path.ecg")}.help("Мониторинг системы").accessibilityLabel("Мониторинг системы")
@@ -1874,12 +1874,15 @@ func selfTest() -> Bool {
           QuickAppLocation.destination(.systemCare,documents:nil,islandBundle:island)?.1=="local.macintosh.systemcare.public",
           QuickAppLocation.destination(.studio,documents:docs,islandBundle:moved)?.0.path=="/example/Documents/Macintosh Setup/studio/Macintosh Studio Native.app",
           QuickAppLocation.destination(.health,documents:docs,islandBundle:island)?.1=="local.macintosh.health.publicjournal",
-          QuickAppLocation.destination(.wb,documents:docs,islandBundle:island)==nil else{return false}
+          QuickAppLocation.destination(.work,documents:docs,islandBundle:island)?.0.path=="/example/Workspace/workspace-panel/Macintosh Workspace Panel.app",
+          QuickAppLocation.destination(.work,documents:docs,islandBundle:island)?.1=="local.macintosh.workspace-panel",
+          QuickAppLocation.destination(.work,documents:docs,islandBundle:moved)?.0.path=="/example/Documents/Macintosh Setup/workspace-panel/Macintosh Workspace Panel.app",
+          QuickAppLocation.destination(.work,documents:nil,islandBundle:moved)==nil else{return false}
     let metrics=OptimizationMetrics.sample()
     guard metrics.cores>=1 && metrics.physicalMemory>0 && TrackCommand.next.rawValue=="next track" else{return false}
     if let free=metrics.availableBytes {guard free>=0 else{return false}}
     let pixelLabel=PixelMenuClock.label(Date())
-    guard state.sideClock && state.allSpaces && state.menuClock && !state.showMusic,
+    guard !state.sideClock && state.allSpaces && !state.menuClock && !state.showMusic,
           pixelLabel.count==8, pixelLabel.allSatisfy({PixelMenuClock.glyphs[$0] != nil}),
           PixelMenuClock.glyphs.count==13,PixelMenuClock.glyphs.values.allSatisfy({$0.count==7 && $0.allSatisfy({$0.count==3 || $0.count==5})}),
           PixelMenuClock.columns("00:00")>0,PixelMenuClock.image(pixelLabel).isTemplate,
@@ -1976,7 +1979,7 @@ func selfTest() -> Bool {
     guard let prefs = UserDefaults(suiteName: suiteName) else { return false }
     defer { prefs.removePersistentDomain(forName: suiteName) }
     let first = IslandState(startClock:false, preferences:prefs)
-    guard first.sideClock && first.allSpaces && first.menuClock else { return false }
+    guard !first.sideClock && first.allSpaces && !first.menuClock else { return false }
     first.sideClock = false; first.allSpaces = false; first.menuClock=false
     let reopened = IslandState(startClock:false, preferences:prefs)
     guard !reopened.sideClock && !reopened.allSpaces && !reopened.menuClock else { return false }
@@ -1989,7 +1992,7 @@ func selfTest() -> Bool {
     guard consent.rhythmEnabled,consent.showMusic,!consent.rhythmOn else{return false}
     consent.stopRhythm()
     guard !prefs.bool(forKey:"autoMusicRhythmConsent"),!consent.rhythmEnabled else{return false}
-    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, synthetic hover exit hysteresis, true centered date/time equal side-lane geometry, aggregate CPU tick delta and thermal status, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), synthetic volume/mute/route/power/network/display transitions and coalesced icon events, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history, isolated visual updates and identical-frame suppression and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
+    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, synthetic hover exit hysteresis, true centered date/time equal side-lane geometry, aggregate CPU tick delta and thermal status, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), synthetic volume/mute/route/power/network/display transitions and coalesced icon events, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history, isolated visual updates and identical-frame suppression and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, optional duplicate clocks default OFF, explicit settings retained across model reinitialization in private test preferences.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {

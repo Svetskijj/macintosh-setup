@@ -148,6 +148,11 @@ struct MobilePetReactionMachine {
         case .long:return offer(.rest,priority:2,duration:1300,now:now)
         }
     }
+    /// Lowest priority finite observed seasonal/brightness event.
+    @discardableResult mutating func seasonal(now:Int64,greeting:Bool=false)->Bool{
+        guard let signals,signals.active,!signals.critical else{return false}
+        return offer(.wave,priority:0,duration:greeting ? 2200:900,now:now)
+    }
     @discardableResult private mutating func offer(_ pose:MobilePetPose,priority newPriority:Int,duration:Int64,now:Int64)->Bool{
         guard now>=0,now<=Int64.max-duration else{return false}
         if let deadline,now<deadline,priority>newPriority{return false}

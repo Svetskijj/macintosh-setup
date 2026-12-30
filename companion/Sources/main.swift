@@ -198,25 +198,40 @@ struct MusicRemote {
         return error == nil && result.booleanValue
     }
 }
+enum ProjectLinkPolicy{
+    static func validated(_ raw:String)->URL?{
+        guard raw.count<=2000,raw==raw.trimmingCharacters(in:.whitespacesAndNewlines),
+              raw.unicodeScalars.allSatisfy({!CharacterSet.controlCharacters.contains($0)}),
+              !raw.contains("\\"),let c=URLComponents(string:raw),
+              c.scheme=="https",let host=c.host,host.contains("."),c.user==nil,c.password==nil,
+              c.port==nil,c.query==nil,c.fragment==nil else{return nil}
+        return c.url
+    }
+    static func folderPath(_ raw:String?)->URL?{
+        guard let raw,raw.hasPrefix("/"),raw.count<=4096,
+              raw.unicodeScalars.allSatisfy({!CharacterSet.controlCharacters.contains($0)}) else{return nil}
+        return URL(fileURLWithPath:raw,isDirectory:true)
+    }
+}
 enum ToolTarget: String, CaseIterable, Identifiable {
-    case health, wb, studio, island, systemCare, maintenance, workspace, launchers
+    case health, projectLink, studio, island, systemCare, maintenance, workspace, launchers
     var id: String { rawValue }
     var title: String {
         switch self {
         case .health: return "Health"
-        case .wb: return "WB кабинет"
+        case .projectLink: return "Ссылка проекта"
         case .studio: return "Studio"
         case .island: return "Island"
         case .systemCare:return "System Care"
         case .maintenance:return "Maintenance"
-        case .workspace:return "Macintosh Setup"
+        case .workspace:return "Работа"
         case .launchers:return "Macintosh Launchers"
         }
     }
     var symbol: String {
         switch self {
         case .health: return "heart.text.square"
-        case .wb: return "shippingbox"
+        case .projectLink: return "link"
         case .studio: return "paintpalette"
         case .island: return "capsule"
         case .systemCare:return "wrench.and.screwdriver"
@@ -238,12 +253,12 @@ enum ToolTarget: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .health: return "Открыть программу"
-        case .wb: return "Личный кабинет"
+        case .projectLink: return "Открыть выбранную ссылку"
         case .studio: return "Рабочая студия"
         case .island: return "Панель времени"
         case .systemCare:return "Диагностика / открыть предпросмотр"
         case .maintenance:return "Ручное обслуживание"
-        case .workspace:return "Открыть рабочую папку"
+        case .workspace:return "Выбрать или открыть папку проекта"
         case .launchers:return "Открыть папку ярлыков"
         }
     }
@@ -262,7 +277,6 @@ struct AppLocator {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return FileManager.default.urls(for:.documentDirectory,in:.userDomainMask).first ?? home.appendingPathComponent("Documents")
     }
-    static let sellerURL = URL(string:"https://seller.wildberries.ru/card-main/all-goods")!
     func candidates(_ target:ToolTarget) -> [URL] {
         switch target {
         case .health:return [workspace.appendingPathComponent("health/Macintosh Health.app")]
@@ -270,7 +284,7 @@ struct AppLocator {
         case .island:return [workspace.appendingPathComponent("island/Macintosh Island.app")]
         case .systemCare:return [workspace.appendingPathComponent("system-care/Macintosh System Care.app")]
         case .maintenance:return [workspace.appendingPathComponent("maintenance/Macintosh Maintenance.app")]
-        case .wb,.workspace,.launchers:return []
+        case .projectLink,.workspace,.launchers:return []
         }
     }
     func app(_ target:ToolTarget) -> URL? {
@@ -280,7 +294,7 @@ struct AppLocator {
     func folder(_ target:ToolTarget)->URL? {
         let options:[URL]
         switch target {
-        case .workspace:options=[workspace]
+        case .workspace:return nil // working project is separately and explicitly chosen
         case .launchers:
             let desktop=FileManager.default.urls(for:.desktopDirectory,in:.userDomainMask).first
             options=[desktop?.appendingPathComponent("Macintosh Launchers"),workspace.appendingPathComponent("Macintosh Launchers")].compactMap{$0}
@@ -291,7 +305,7 @@ struct AppLocator {
             return FileManager.default.fileExists(atPath:url.path,isDirectory:&directory) && directory.boolValue
         }
     }
-    func available(_ target:ToolTarget)->Bool {target == .wb || app(target) != nil || folder(target) != nil}
+    func available(_ target:ToolTarget)->Bool {app(target) != nil || folder(target) != nil}
     var artCandidates:[URL] {
         // Explicit chosen local artwork only, never included in public source.
         [workspace.appendingPathComponent("Companion.png")]
@@ -308,14 +322,14 @@ enum SessionPreset:Int,CaseIterable,Identifiable,Codable {
     var id:Int {rawValue}
     var title:String {switch self{case .shortBreak:return "Перерыв 5 мин";case .focus:return "Фокус 25 мин";case .deepWork:return "Работа 50 мин"}}
 }
-enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other,treat,playWin}
+enum CompanionReaction:Hashable {case timer,timerDone,power,network,music,musicPlay,musicPause,musicTrack,output,display,trash,other,treat,playWin,brightnessUp,brightnessDown,ownReminder}
 enum CompanionToastPolicy {
     // Shared power/network/music already appear on Island; pet-only banner for its own distinct events.
     static func canShowOnMascot(_ reaction:CompanionReaction?)->Bool {
-        switch reaction{case .timerDone,.playWin,.treat,.trash:return true;default:return false}
+        switch reaction{case .timerDone,.playWin,.treat,.trash,.ownReminder:return true;default:return false}
     }
     static func icon(_ reaction:CompanionReaction?)->String{
-        switch reaction{case .timer,.timerDone:return "timer";case .power:return "bolt";case .network:return "wifi";case .music:return "music.note";case .output:return "speaker.wave.2";case .display:return "display";case .trash:return "trash";case .treat:return "heart";case .playWin:return "star";default:return "sparkle"}
+        switch reaction{case .timer,.timerDone:return "timer";case .power:return "bolt";case .network:return "wifi";case .music,.musicPlay,.musicPause,.musicTrack:return "music.note";case .output:return "speaker.wave.2";case .display:return "display";case .trash:return "trash";case .treat:return "heart";case .playWin:return "star";case .ownReminder:return "bell";case .brightnessUp,.brightnessDown:return "sun.max";default:return "sparkle"}
     }
 }
 enum PixelGame {
@@ -359,6 +373,7 @@ struct PairGame:Equatable {
     func visible(_ i:Int)->Bool {matched.contains(i)||revealed.contains(i)}
 }
 final class CompanionState: ObservableObject {
+    let seasonal:SeasonalController
     @Published var now = Date()
     @Published var deadline: Date?
     @Published var preset:SessionPreset = .shortBreak {
@@ -431,9 +446,8 @@ final class CompanionState: ObservableObject {
     }
     func resetGame(){gamePattern=[];gameEntered=[];gameShowing=false;gameLevel=3;gameMessage="Запомните рисунок"}
 
-    private var workUntil:Date?
     var trainingActive:Bool {trainingUntil.map{$0>now} ?? false}
-    var workingActive:Bool {manualWorking || (running && preset != .shortBreak) || (workUntil.map{$0>now} ?? false)}
+    var workingActive:Bool {manualWorking || (running && preset != .shortBreak)}
     @Published private(set) var focusEnabled=false
     @Published private(set) var focused:Bool?=nil
     @Published private(set) var focusMessage="Выкл"
@@ -446,6 +460,9 @@ final class CompanionState: ObservableObject {
     var resting:Bool {manualSleep || focused==true}
     var lowBattery:Bool {(battery.percent ?? 100)<=15 && !battery.charging}
     @Published var availability: [ToolTarget:Bool] = [:]
+    @Published private(set) var chosenWorkFolder:URL?
+    @Published private(set) var chosenProjectLink:String=""
+    var projectLinkURL:URL?{ProjectLinkPolicy.validated(chosenProjectLink)}
     @Published var art: NSImage?
     @Published var message = "Готов к работе"
     @Published var eventText = ""
@@ -472,7 +489,7 @@ final class CompanionState: ObservableObject {
     @Published var music=MusicReading(availability:.off)
     @Published var output=OutputAudio(device:nil,name:"Звуковой выход",volume:nil,adjustable:false)
     @Published var volumeDraft:Double=0.5
-    @Published var battery = PowerStatus.sample()
+    @Published var battery = PowerStatus(percent:nil,charging:false)
     @Published var network:NetworkState = .unknown
     private var pathMonitor:NWPathMonitor?
     private var eventToken=0
@@ -495,9 +512,15 @@ final class CompanionState: ObservableObject {
     var quit:()->Void = {}
     init(startClock:Bool=true, preferences:UserDefaults? = .standard, testWorkspace:URL? = nil, loadArt:Bool = true) {
         self.preferences = preferences
+        self.seasonal=SeasonalController(preferences:preferences)
         self.realtimeEnabled=startClock
+        if startClock {self.battery=PowerStatus.sample()}
         let storedWorkspace = preferences?.string(forKey:"workspacePath").map { URL(fileURLWithPath:$0,isDirectory:true) }
-        locator = AppLocator(workspace:testWorkspace ?? storedWorkspace ?? AppLocator.defaultWorkspace,documents:AppLocator.defaultDocuments)
+        locator = AppLocator(workspace:testWorkspace ?? storedWorkspace ?? AppLocator.defaultWorkspace,documents:testWorkspace ?? AppLocator.defaultDocuments)
+        // The existing application/art lookup root is not the Work project.
+        // No project or external link is selected unless the user chose one.
+        chosenWorkFolder=ProjectLinkPolicy.folderPath(preferences?.string(forKey:"petWorkProjectFolderV1"))
+        if let stored=preferences?.string(forKey:"petWorkProjectLinkV1"),ProjectLinkPolicy.validated(stored) != nil{chosenProjectLink=stored}
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
         desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
         preset=SessionPreset(rawValue:preferences?.integer(forKey:"petSessionPreset") ?? 0) ?? .shortBreak
@@ -633,15 +656,30 @@ final class CompanionState: ObservableObject {
         let label=nonempty ? "Не пуста":"Пуста"
         if trashMessage != label {trashMessage=label}
     }
+    func localBrightnessChanged(_ previous:PetLocalBrightness,_ value:PetLocalBrightness){
+        guard previous != value,presentationVisible else{return}
+        signal(value.value>previous.value ? "Образ питомца ярче":"Образ питомца тусклее",
+               reaction:value.value>previous.value ? .brightnessUp:.brightnessDown)
+    }
+    func dashboardPulsePermitted(_ reaction:CompanionReaction?)->Bool{
+        SeasonalReactionVisibility.dashboardPulse(reaction,settings:seasonal.settings,visible:presentationVisible,
+            resting:resting,lowBattery:lowBattery,working:workingActive,training:trainingActive,
+            reduceMotion:realtimeEnabled ? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion:false)
+    }
     func dismissEvent(){
         eventToken+=1;eventText="";eventPulse=false;eventReaction=nil
     }
     func signal(_ text:String,reaction:CompanionReaction = .other) {
         if eventText==text && eventReaction==reaction{return}
+        // An explicit new own action remains visible; unrelated ambient
+        // changes cannot replace a higher-priority own notice.
+        if !eventText.isEmpty,let current=eventReaction,
+           ![.timer,.timerDone,.ownReminder,.playWin,.treat].contains(reaction),
+           CompanionEventPriority.value(current)>CompanionEventPriority.value(reaction){return}
         eventReaction=reaction
         eventToken += 1;let token=eventToken
         eventText=text
-        eventPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        eventPulse = dashboardPulsePermitted(reaction)
         DispatchQueue.main.asyncAfter(deadline:.now()+0.55) { [weak self] in if self?.eventToken==token {self?.eventPulse=false} }
         DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in if self?.eventToken==token {self?.dismissEvent()} }
     }
@@ -653,7 +691,7 @@ final class CompanionState: ObservableObject {
         output=current;outputBaseline=true
         guard !mediaBusy && !musicDenied else{return}
         guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.Music").isEmpty else {
-            if mediaBaseline && (music.availability == .playing || music.availability == .paused) {signal("Музыка закрыта",reaction:.music)}
+            if mediaBaseline && music.playing && seasonal.settings.musicReactions {signal("Музыка остановилась",reaction:.musicPause)}
             music=MusicReading(availability:.notRunning);mediaBaseline=true;return
         }
         if requireExistingMusicPermission && !Self.musicPermissionWithoutPrompt() {
@@ -668,7 +706,11 @@ final class CompanionState: ObservableObject {
                 guard self.showMusic && self.presentationVisible && self.generation==token else{return}
                 self.musicDenied=result.availability == .denied
                 if !self.musicDenied && result.availability != .unavailable {self.requireExistingMusicPermission=true}
-                if self.mediaBaseline && self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label,reaction:.music)}
+                if self.mediaBaseline,self.seasonal.settings.musicReactions,let event=CompanionMusicTransition.event(before:self.music,after:result){
+                    let label:String
+                    switch event{case .musicTrack:label="Трек изменился";case .musicPlay:label="Музыка воспроизводится";default:label="Музыка на паузе или остановлена"}
+                    self.signal(label,reaction:event)
+                }
                 self.music=result;self.mediaBaseline=true
             }
         }
@@ -692,7 +734,13 @@ final class CompanionState: ObservableObject {
         let next=OutputAudio.sample();output=next;volumeDraft=Double(next.volume ?? 0.5)
     }
     func refresh(loadArt:Bool=true) {
+        if !realtimeEnabled {
+            availability=Dictionary(uniqueKeysWithValues:ToolTarget.allCases.map{($0,$0 == .workspace || ($0 == .projectLink && projectLinkURL != nil))})
+            return
+        }
         availability=Dictionary(uniqueKeysWithValues:ToolTarget.allCases.map {($0,locator.available($0))})
+        availability[.workspace]=true // choose a folder if none selected
+        availability[.projectLink]=projectLinkURL != nil
         if loadArt {
             art=locator.art(); hasLocalArt = art != nil
         }
@@ -749,15 +797,47 @@ final class CompanionState: ObservableObject {
             self.message="Папка обновлена"
         }
     }
+    func chooseWorkProject(){
+        guard realtimeEnabled else{return}
+        let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false
+        panel.allowsMultipleSelection=false;panel.prompt="Выбрать";panel.message="Выберите папку рабочего проекта. Ничего не открывается автоматически."
+        if let chosenWorkFolder{panel.directoryURL=chosenWorkFolder}
+        panel.begin{[weak self] answer in
+            guard let self,answer == .OK,let url=panel.url,url.isFileURL else{return}
+            self.chosenWorkFolder=url;self.preferences?.set(url.path,forKey:"petWorkProjectFolderV1")
+            self.message="Папка работы выбрана"
+        }
+    }
+    func clearWorkProject(){
+        chosenWorkFolder=nil;preferences?.removeObject(forKey:"petWorkProjectFolderV1")
+        message="Выбор рабочей папки очищен"
+    }
+    @discardableResult func saveProjectLink(_ raw:String)->Bool{
+        let text=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard let url=ProjectLinkPolicy.validated(text) else{message="Нужна HTTPS-ссылка без логина, параметров и фрагмента";return false}
+        chosenProjectLink=url.absoluteString;preferences?.set(chosenProjectLink,forKey:"petWorkProjectLinkV1")
+        availability[.projectLink]=true;message="Ссылка сохранена, не открыта";return true
+    }
+    func clearProjectLink(){
+        chosenProjectLink="";preferences?.removeObject(forKey:"petWorkProjectLinkV1")
+        availability[.projectLink]=false;message="Ссылка проекта очищена"
+    }
     func open(_ target:ToolTarget) {
-        // This method is reached by an explicit user button/menu action only.
-        if target == .wb {
-            let opened=NSWorkspace.shared.open(AppLocator.sellerURL)
-            message=opened ? "Открываю кабинет WB" : "Браузер не открылся"
-            if opened {now=Date();workUntil=now.addingTimeInterval(15);ensureTimer()}
+        // Only explicit buttons/menu actions; synthetic fixtures cannot open anything.
+        guard realtimeEnabled else{return}
+        if target == .workspace {
+            guard let folder=chosenWorkFolder else{chooseWorkProject();return}
+            var directory:ObjCBool=false
+            guard FileManager.default.fileExists(atPath:folder.path,isDirectory:&directory),directory.boolValue else{message="Папка работы недоступна. Выберите другую.";return}
+            message=NSWorkspace.shared.open(folder) ? "Открываю рабочий проект":"Папка не открылась"
             return
         }
-        if target == .workspace || target == .launchers {
+        if target == .projectLink {
+            guard let url=projectLinkURL else{message="Ссылка проекта не настроена";return}
+            message=NSWorkspace.shared.open(url) ? "Открываю выбранную ссылку проекта":"Браузер не открылся"
+            return
+        }
+        if target == .launchers {
             if let folder=locator.folder(target) {message=NSWorkspace.shared.open(folder) ? "Открываю папку":"Папка не открылась"}
             else{message="Папка не найдена"}
             return
@@ -824,10 +904,15 @@ struct CompanionNoticeCard:View {
 struct DashboardPetArt:View {
     let art:NSImage?
     @ObservedObject var motion:MascotMotion
+    @ObservedObject var seasonal:SeasonalController
     var body:some View {
-        if let image=motion.frame ?? art{
-            Image(nsImage:image).resizable().interpolation(.none).scaledToFit().padding(9).accessibilityLabel("Ваш рисунок Happy Mac")
-        }else{BasicPixelMark().frame(width:90,height:86)}
+        Group {
+            if let image=motion.frame ?? art{
+                Image(nsImage:image).resizable().interpolation(.none).scaledToFit().padding(9).accessibilityLabel("Ваш рисунок Happy Mac")
+            }else{BasicPixelMark().frame(width:90,height:86)}
+        }.brightness(seasonal.visual.brightness.value)
+         .frame(maxWidth:.infinity,maxHeight:.infinity)
+         .overlay{SeasonalOverlay(controller:seasonal,surface:.dashboard)}
     }
 }
 struct CompanionView:View {
@@ -835,6 +920,8 @@ struct CompanionView:View {
     let motion:MascotMotion
     @State private var hovered=false
     @State private var appsExpanded=false
+    @State private var projectExpanded=false
+    @State private var enteredProjectLink=""
     @State private var customExpanded=false
     @State private var customName=""
     @State private var customRoutine=PetRoutine.greeting
@@ -849,6 +936,7 @@ struct CompanionView:View {
     @State private var settingsExpanded=false
     @State private var gamesExpanded=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var allowedPulse:Bool{state.eventPulse && state.dashboardPulsePermitted(state.eventReaction)}
     var body:some View {
         ScrollView {
         VStack(spacing:12) {
@@ -861,24 +949,24 @@ struct CompanionView:View {
             ZStack {
                 RoundedRectangle(cornerRadius:12).fill(panel)
                 RoundedRectangle(cornerRadius:12).stroke(ash.opacity(0.35),lineWidth:1)
-                DashboardPetArt(art:state.art,motion:motion)
+                DashboardPetArt(art:state.art,motion:motion,seasonal:state.seasonal)
             }.frame(width:136,height:130)
-             .scaleEffect(reduceMotion ? 1 : (state.eventPulse ? 1.045 : (hovered ? 1.035 : 1)))
-             .offset(y:reduceMotion ? 0 : (state.eventPulse || hovered ? -2:0))
+             .scaleEffect(reduceMotion ? 1 : (allowedPulse ? 1.045 : (hovered ? 1.035 : 1)))
+             .offset(y:reduceMotion ? 0 : (allowedPulse || hovered ? -2:0))
              .animation(reduceMotion ? nil : .spring(response:0.35,dampingFraction:0.72),value:hovered)
-             .animation(reduceMotion ? nil : .easeInOut(duration:0.38),value:state.eventPulse)
+             .animation(reduceMotion ? nil : .easeInOut(duration:0.38),value:allowedPulse)
              .onHover { hovered=$0 }
             if state.eventText.isEmpty {
                 Text("Ваш локальный компаньон").font(.system(size:10,design:.monospaced)).foregroundStyle(ash)
             } else {
                 CompanionNoticeCard(title:state.eventText,icon:CompanionToastPolicy.icon(state.eventReaction),dismiss:state.dismissEvent)
                     .transition(.opacity)
-                    .animation(reduceMotion ? nil:.easeInOut(duration:0.24),value:state.eventText)
+                    .animation(reduceMotion || !state.dashboardPulsePermitted(state.eventReaction) ? nil:.easeInOut(duration:0.24),value:state.eventText)
             }
             Text("\(state.battery.explanation) · \(state.network.label)").font(.system(size:8,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
             DisclosureGroup("Приложения",isExpanded:$appsExpanded){
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
-                ForEach(ToolTarget.allCases) { target in
+                ForEach(ToolTarget.allCases.filter{$0 != .projectLink || state.availability[$0] == true}) { target in
                     Button { state.open(target) } label: {
                         VStack(alignment:.leading,spacing:4) {
                             HStack(spacing:5) {
@@ -1007,6 +1095,21 @@ struct CompanionView:View {
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             DisclosureGroup("Настройки и разрешения",isExpanded:$settingsExpanded){
                 VStack(alignment:.leading,spacing:8){
+                    DisclosureGroup("Рабочий проект (необязательно)",isExpanded:$projectExpanded){
+                        VStack(alignment:.leading,spacing:5){
+                            Text(state.chosenWorkFolder==nil ? "Рабочая папка не выбрана":"Рабочая папка выбрана").font(.caption2)
+                            Button("Выбрать папку работы"){state.chooseWorkProject()}.controlSize(.small)
+                            if state.chosenWorkFolder != nil{Button("Очистить выбор папки"){state.clearWorkProject()}.controlSize(.small)}
+                            if let host=state.projectLinkURL?.host{Text("Ссылка проекта: "+host).font(.caption2)}
+                            TextField("HTTPS-ссылка проекта",text:$enteredProjectLink)
+                                .onChange(of:enteredProjectLink){v in if v.count>2000{enteredProjectLink=String(v.prefix(2000))}}
+                            Button("Сохранить ссылку"){if state.saveProjectLink(enteredProjectLink){enteredProjectLink=""}}
+                                .disabled(ProjectLinkPolicy.validated(enteredProjectLink.trimmingCharacters(in:.whitespacesAndNewlines))==nil).controlSize(.small)
+                            if state.projectLinkURL != nil{Button("Удалить ссылку проекта"){state.clearProjectLink()}.controlSize(.small)}
+                            Text("Работа — общий сценарий. Папка и ссылка выбираются отдельно и открываются только по вашему нажатию.").font(.caption2).foregroundStyle(ash)
+                        }.padding(.top,5)
+                    }
+                    SeasonalSettingsView(controller:state.seasonal,brightnessChanged:state.localBrightnessChanged)
                     Toggle("Музыка и звук",isOn:$state.showMusic).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
                     Text(state.showMusic ? "Музыка: "+state.music.label:"Музыка: выключено").font(.caption2).foregroundStyle(ash)
                     if state.showMusic {
@@ -1034,7 +1137,7 @@ struct CompanionView:View {
                 }.padding(.top,6)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             HStack(spacing:5) {
-                Button("Папка") { state.chooseWorkspace() }.buttonStyle(.plain).help("Выбрать папку с приложениями")
+                Button("Папка приложений") { state.chooseWorkspace() }.buttonStyle(.plain).help("Выбрать папку с приложениями и локальным артом; не рабочий проект")
                 Button("Обновить") { state.refresh();state.message="Список обновлён" }.buttonStyle(.plain)
                 Spacer()
                 Button("Скрыть",action:state.hide).buttonStyle(.plain)
@@ -1089,6 +1192,7 @@ final class MascotMotion:ObservableObject {
 struct DesktopMascotView:View {
     let art:NSImage?
     @ObservedObject var motion:MascotMotion
+    @ObservedObject var seasonal:SeasonalController
     let openControls:()->Void
     let hideMascot:()->Void
     let quit:()->Void
@@ -1114,7 +1218,9 @@ struct DesktopMascotView:View {
             } else {
                 BasicPixelMark().frame(width:64,height:64)
             }
-        }.padding(3).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.brightness(seasonal.visual.brightness.value)
+         .padding(3).frame(maxWidth:.infinity,maxHeight:.infinity)
+         .overlay{SeasonalOverlay(controller:seasonal,surface:.desktop)}
          .offset(y:reduceMotion || motion.frame != nil ? 0:(motion.reaction == .timerDone ? -6 : (motion.reaction != nil ? -3 : (motion.bob ? -3:(hovered ? -2:0)))))
          .rotationEffect(.degrees(reduceMotion ? 0:(motion.frame != nil ? motion.swayAngle:(motion.reaction == .network ? 2:(motion.reaction == .music || motion.bob ? -1.5:0)))))
          .scaleEffect(reduceMotion ? 1:(motion.frame==nil && motion.reaction == .power ? 1.04:(hovered ? 1.025:1)))
@@ -1155,7 +1261,7 @@ struct DesktopMascotView:View {
              Button("Рабочий режим / стоп",action:toggleWorking)
              Button("Прогулка / стоп",action:roam)
              Button("Угостить",action:feed)
-             ForEach(ToolTarget.allCases){target in
+             ForEach(ToolTarget.allCases.filter{$0 != .projectLink || availability[$0] == true}){target in
                  Button(target.title){openTool(target)}.disabled(availability[target] != true)
              }
              Button("Вернуть в угол",action:resetPosition)
@@ -1179,7 +1285,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private var dashboardOcclusionObserver:NSObjectProtocol?
     private var statusGlance:NSMenuItem?
     private var statusTimerItem:NSMenuItem?
-    private var lastReaction=Date.distantPast
+    private var reactionArbiter=CompanionReactionArbiter()
     private var lastScreenCount=0
     private let motion=MascotMotion()
     private var motionTimer:Timer?
@@ -1239,6 +1345,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         self.window=window
         state.roamAction={[weak self] in self?.toggleRoam(nil)}
         state.feedAction={[weak self] in self?.feedPet(nil)}
+        state.seasonal.reminderDue={[weak self] in self?.state.signal("Напоминание питомца",reaction:.ownReminder)}
         state.hide={ [weak self] in self?.window?.orderOut(nil) }
         state.quit={ NSApp.terminate(nil) }
         state.$floating.receive(on:RunLoop.main).sink { [weak self] enabled in self?.window?.level=enabled ? .floating:.normal }.store(in:&observations)
@@ -1252,32 +1359,45 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         configureStatusItem()
         occlusionObserver=NotificationCenter.default.addObserver(forName:NSWindow.didChangeOcclusionStateNotification,object:pet,queue:.main){[weak self] _ in self?.updateMotion();self?.updatePresentation()}
         dashboardOcclusionObserver=NotificationCenter.default.addObserver(forName:NSWindow.didChangeOcclusionStateNotification,object:window,queue:.main){[weak self] _ in self?.updatePresentation()}
-        motionObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil,queue:.main){[weak self] _ in self?.updateMotion()}
+        motionObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil,queue:.main){[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}
         updateMascotArt(state.art)
         state.$art.dropFirst().receive(on:RunLoop.main).sink{[weak self] art in self?.updateMascotArt(art)}.store(in:&observations)
         state.$availability.dropFirst().receive(on:RunLoop.main).sink{[weak self] _ in guard let self else{return};self.updateMascotArt(self.state.art)}.store(in:&observations)
         state.$eventReaction.dropFirst().compactMap{$0}.receive(on:RunLoop.main).sink{[weak self] event in self?.react(event)}.store(in:&observations)
         state.$eventText.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] text in
             guard let self else{return}
-            if self.presentedPet() && CompanionToastPolicy.canShowOnMascot(self.state.eventReaction) {
+            if self.presentedPet() && CompanionToastPolicy.canShowOnMascot(self.state.eventReaction) && self.allowsReaction(self.state.eventReaction) {
                 self.motion.noticeIcon=CompanionToastPolicy.icon(self.state.eventReaction);self.motion.noticeText=text
             } else {self.motion.noticeText=""}
+            self.refreshSeasonal()
         }.store(in:&observations)
-        state.$battery.map{($0.percent ?? 100)<=15 && !$0.charging}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
-        state.$manualSleep.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
-        state.$focused.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$battery.map{($0.percent ?? 100)<=15 && !$0.charging}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}.store(in:&observations)
+        state.$manualSleep.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}.store(in:&observations)
+        state.$focused.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}.store(in:&observations)
         state.$music.map{$0.playing}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$focusEnabled.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotFocusEnabled")}.store(in:&observations)
         state.$showMusic.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicEnabled")}.store(in:&observations)
         state.$music.map{$0.playing}.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicPlaying")}.store(in:&observations)
         state.$trashWatch.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotTrashEnabled")}.store(in:&observations)
         state.$routine.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$deadline.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.refreshSeasonal()}.store(in:&observations)
+        state.$now.receive(on:RunLoop.main).sink{[weak self] _ in self?.refreshSeasonal()}.store(in:&observations)
+        state.seasonal.$settings.receive(on:RunLoop.main).sink{[weak self] _ in
+            guard let self else{return}
+            if !self.state.dashboardPulsePermitted(self.state.eventReaction){self.state.eventPulse=false}
+            if !self.state.seasonal.settings.playbackSway{self.motion.swayAngle=0}
+            if !self.allowsReaction(self.motion.reaction){self.motion.reaction=nil;self.motionToken+=1;self.updateMotion()}
+            if !self.allowsReaction(self.state.eventReaction){self.motion.noticeText=""}
+            self.refreshSeasonal()
+        }.store(in:&observations)
         state.$now.map{[weak self] date in self?.state.routinePose(at:date)}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
-        state.$trainingUntil.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
-        state.$manualWorking.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$trainingUntil.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}.store(in:&observations)
+        state.$manualWorking.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion();self?.refreshSeasonal()}.store(in:&observations)
         state.$now.map{[weak self] _ in self?.state.workingActive ?? false}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         sleepObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main){[weak self] _ in
             self?.stopMotion();self?.state.setPresentationVisible(false)
+            self?.state.seasonal.refresh(now:Date(),surface:nil,eligible:false,reduceMotion:true)
+            self?.state.seasonal.cancelNetwork()
         }
         wakeObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in
             self?.layoutMascot();self?.updatePresentation();self?.greetAfterShow()
@@ -1303,7 +1423,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     private func updateMascotArt(_ art:NSImage?){
         guard let mascot else{return}
-        let view=DesktopMascotView(art:optionalMascotArt ?? art,motion:motion,openControls:{[weak self] in self?.show(nil)},
+        let view=DesktopMascotView(art:optionalMascotArt ?? art,motion:motion,seasonal:state.seasonal,openControls:{[weak self] in self?.show(nil)},
                                   hideMascot:{[weak self] in self?.state.desktopMascot=false},
                                   quit:{NSApp.terminate(nil)},
                                   lookChanged:{[weak self] inside in self?.updateLook(inside)},
@@ -1395,6 +1515,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         for target in ToolTarget.allCases {
             let item=NSMenuItem(title:target.title,action:#selector(openTool(_:)),keyEquivalent:"")
             item.target=self;item.representedObject=target.rawValue
+            item.isHidden=target == .projectLink && state.availability[target] != true
             menu.addItem(item)
         }
         let reset=NSMenuItem(title:"Вернуть в угол",action:#selector(resetMascot(_:)),keyEquivalent:"")
@@ -1420,7 +1541,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         trashItem?.state=state.trashWatch ? .on:.off
         trashItem?.toolTip=state.trashMessage
         for item in menu.items {
-            if let raw=item.representedObject as? String,let target=ToolTarget(rawValue:raw){item.isEnabled=state.availability[target] == true}
+            if let raw=item.representedObject as? String,let target=ToolTarget(rawValue:raw){
+                item.isEnabled=state.availability[target] == true
+                item.isHidden=target == .projectLink && state.availability[target] != true
+            }
         }
     }
     @objc func openTool(_ sender:NSMenuItem){
@@ -1445,6 +1569,16 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         let petVisible=mascot.map{$0.isVisible && $0.occlusionState.contains(.visible)} ?? false
         let dashboardVisible=window.map{$0.isVisible && $0.occlusionState.contains(.visible)} ?? false
         state.setPresentationVisible((state.desktopMascot && petVisible) || dashboardVisible)
+        if !dashboardVisible{state.seasonal.cancelNetwork()}
+        refreshSeasonal()
+    }
+    private func refreshSeasonal(){
+        let surface:SeasonalSurface? = presentedPet() ? .desktop :
+            ((window?.isVisible==true && window?.occlusionState.contains(.visible)==true) ? .dashboard:nil)
+        let calm=dragStart==nil && roamTimer==nil && !state.resting && !state.lowBattery && !state.workingActive &&
+            !state.trainingActive && !state.sessionActive && motion.reaction==nil && state.eventReaction==nil
+        state.seasonal.refresh(now:Date(),surface:surface,eligible:calm,
+            reduceMotion:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
     private func presentedPet()->Bool {
         guard let pet=mascot else{return false}
@@ -1459,24 +1593,32 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         case .power:return state.battery.charging ? "celebrate":"wave"
         case .network:return state.network == .connected ? "wave":"sad"
         case .music:return state.music.playing ? "wave":"rest"
+        case .musicPlay,.musicTrack:return "wave"
+        case .musicPause,.brightnessDown:return "rest"
+        case .brightnessUp:return "wave"
+        case .ownReminder:return "wave"
         case .timer,.output,.display,.other:return "wave"
         }
     }
     private func greetAfterShow(){
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5){[weak self] in
             guard let self,self.presentedPet(),!self.state.resting,!self.state.lowBattery,
-                  !self.state.trainingActive,!self.state.workingActive else{return}
+                  !self.state.trainingActive,!self.state.workingActive,self.state.seasonal.pulse==nil else{return}
             self.react(.other)
         }
     }
+    private func allowsReaction(_ event:CompanionReaction?)->Bool{
+        SeasonalReactionVisibility.allowed(event,settings:state.seasonal.settings)
+    }
     private func react(_ event:CompanionReaction){
-        guard presentedPet(),dragStart==nil,Date().timeIntervalSince(lastReaction)>1.2 else{return}
-        lastReaction=Date();motionToken+=1;let token=motionToken
+        let blocked=dragStart != nil || roamTimer != nil || state.resting || state.lowBattery || state.workingActive || state.trainingActive
+        guard allowsReaction(event),reactionArbiter.accept(event,now:ProcessInfo.processInfo.systemUptime,visible:presentedPet(),blocked:blocked) else{return}
+        motionToken+=1;let token=motionToken
         motion.bob=false;motion.reaction=event
-        updateMotion()
+        updateMotion();refreshSeasonal()
         DispatchQueue.main.asyncAfter(deadline:.now()+1.1){[weak self] in
             guard let self,self.motionToken==token else{return}
-            self.motion.reaction=nil;self.updateMotion()
+            self.motion.reaction=nil;self.updateMotion();self.refreshSeasonal()
         }
     }
     private func stopFrameTimer(){
@@ -1500,6 +1642,9 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func updateMotion(){
         guard presentedPet() else{stopMotion();return}
         let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if (state.resting || state.lowBattery || state.workingActive || state.trainingActive || dragStart != nil),motion.reaction != nil {
+            motionToken+=1;motion.reaction=nil
+        }
         if roamTimer != nil && !canRoam {stopRoam();return}
         let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive,roam:roamDirection,routine:state.routinePose(at:state.now))
         if motion.pose != pose {motion.pose=pose}
@@ -1536,7 +1681,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func renderAtlasFrame(pose:String,sequence:PetAtlasSequence,atlas:PetAtlas){
         motion.frame=atlas.frame(sequence.frames[currentFrameIndex])
         // An artistic sway tied to verified playback state (not musical BPM).
-        let nextAngle=pose=="musicIdle" ? sin(Double(currentFrameIndex)*Double.pi/3)*1.8 : 0
+        let nextAngle=pose=="musicIdle" && state.seasonal.settings.playbackSway ? sin(Double(currentFrameIndex)*Double.pi/3)*1.8 : 0
         if motion.swayAngle != nextAngle {motion.swayAngle=nextAngle}
     }
     private func idleGlance(atlas:PetAtlas){
@@ -1595,6 +1740,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         RunLoop.main.add(timer,forMode:.common);motionTimer=timer;setAnimationDiagnostic(true)
     }
     private func stopMotion(){
+        reactionArbiter.clear()
         stopRoam(update:false);stopFrameTimer();motionToken+=1;currentPose=nil;hoverDirection=nil
         if motion.bob {motion.bob=false}
         if motion.reaction != nil {motion.reaction=nil}
@@ -1610,6 +1756,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         if dragStart==nil {
             dragStart=point;dragOrigin=mascot.frame.origin;previousDragPoint=point
             dragDirection = .stationary;hoverDirection=nil;motion.reaction=nil;motionToken+=1
+            refreshSeasonal()
         }
         if let previous=previousDragPoint {
             let dx=point.x-previous.x,dy=point.y-previous.y
@@ -1632,7 +1779,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
             UserDefaults.standard.set(position.y,forKey:"desktopMascotY")
             UserDefaults.standard.set(position == .initial ? "bottom-left-above-Dock":"screen-relative",forKey:"desktopMascotAnchor")
         }
-        updateMotion()
+        updateMotion();refreshSeasonal()
     }
     private var canRoam:Bool {
         presentedPet() && dragStart==nil && !state.resting && !state.lowBattery && !state.workingActive && !state.sessionActive && !state.trainingActive && !state.routineActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1681,6 +1828,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationWillTerminate(_ note:Notification){
+        state.seasonal.cancelNetwork()
+        state.seasonal.refresh(now:Date(),surface:nil,eligible:false,reduceMotion:true)
         stopMotion()
         UserDefaults.standard.set(false,forKey:"desktopMascotVisibleConfirmed")
         UserDefaults.standard.set(false,forKey:"desktopMascotMenuRegistered")
@@ -1739,8 +1888,19 @@ func selfTest()->Bool {
           PetPosePolicy.lookIndex(dx:0,dy:10)==0,PetPosePolicy.lookIndex(dx:10,dy:0)==4,
           PetPosePolicy.lookIndex(dx:0,dy:-10)==8,PetPosePolicy.lookIndex(dx:-10,dy:0)==12,PetPosePolicy.lookIndex(dx:0,dy:0)==nil,
           TrashTransition.emptied(previous:true,current:false),!TrashTransition.emptied(previous:nil,current:false),!TrashTransition.emptied(previous:true,current:nil),
-          !state.floating && !state.showMusic,state.availability[.wb]==true,state.availability[.studio]==false,state.availability[.island]==false,
-          AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
+          !state.floating && !state.showMusic,state.availability[.workspace]==true,state.availability[.projectLink]==false,
+          state.chosenWorkFolder==nil,state.projectLinkURL==nil,state.availability[.studio]==false,state.availability[.island]==false,
+          ToolTarget.workspace.title=="Работа",PetRoutine.desk.rawValue=="Работа",state.countdown=="05:00",!state.time().isEmpty else {return false}
+    guard ProjectLinkPolicy.validated("https://example.invalid/project") != nil,
+          ProjectLinkPolicy.validated("http://example.invalid/project")==nil,
+          ProjectLinkPolicy.validated("https://user:pass@example.invalid/project")==nil,
+          ProjectLinkPolicy.validated("https://example.invalid/project?token=x")==nil,
+          ProjectLinkPolicy.validated("https://example.invalid/project#secret")==nil,
+          ProjectLinkPolicy.folderPath(nil)==nil,
+          state.saveProjectLink("https://example.invalid/project"),state.availability[.projectLink]==true,
+          state.projectLinkURL?.host=="example.invalid",state.message=="Ссылка сохранена, не открыта" else{return false}
+    state.open(.projectLink) // inert synthetic fixture
+    state.clearProjectLink();guard state.projectLinkURL==nil,state.availability[.projectLink]==false else{return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
     guard state.saveCustom(editing:nil,name:"Example",routine:.desk,timer:.deepWork),state.saveCustom(editing:nil,name:"Example 2",routine:.nap,timer:nil),state.customScenarios.count==2 else{return false}
@@ -1784,15 +1944,18 @@ func selfTest()->Bool {
     defer {prefs.removePersistentDomain(forName:suite)}
     let first=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
     first.floating=true;first.desktopMascot=false;first.selectPreset(.focus)
+    guard first.saveProjectLink("https://example.invalid/project") else{return false}
     guard first.saveCustom(editing:nil,name:"Persisted sample",routine:.desk,timer:.deepWork) else{return false}
     let again=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
     guard again.floating && !again.desktopMascot && again.preset == .focus,again.customScenarios.count==1,again.customScenarios.first?.name=="Persisted sample" else{return false}
+    guard again.projectLinkURL?.host=="example.invalid",again.availability[.projectLink]==true,again.chosenWorkFolder==nil else{return false}
+    again.clearProjectLink()
     again.desktopMascot=true
     let last=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    guard last.desktopMascot else{return false}
+    guard last.desktopMascot,last.projectLinkURL==nil,last.availability[.projectLink]==false,last.chosenWorkFolder==nil else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, local notice source filter and dismiss, seven approved pose scenarios, validated custom edit/reorder/delete and pair game, optional floating control-window preference persistence, safe workspace route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, local notice source filter and dismiss, seven approved pose scenarios, validated custom edit/reorder/delete and pair game, optional floating control-window preference persistence, generic project route, no default link or automatic open, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--preview-test") {
@@ -1800,7 +1963,7 @@ if CommandLine.arguments.contains("--preview-test") {
     // app delegate, visible windows, timers, permission requests or external actions.
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    let preview=CompanionState(startClock:false,preferences:nil,loadArt:false)
+    let preview=CompanionState(startClock:false,preferences:nil,testWorkspace:URL(fileURLWithPath:"/nonexistent-companion-preview",isDirectory:true),loadArt:false)
     _=preview.saveCustom(editing:nil,name:"Synthetic scenario",routine:.focus,timer:.focus)
     preview.beginPairs()
     let host=NSHostingController(rootView:CompanionView(state:preview,settingsInitiallyExpanded:true,gamesInitiallyExpanded:true,customInitiallyExpanded:true))
@@ -1830,7 +1993,7 @@ if CommandLine.arguments.contains("--preview-test") {
     sample.forEach{preview.guess($0)};guard preview.gameLevel==4,layout() else{exit(1)}
     panel.close()
     let motion=MascotMotion();motion.noticeText="Таймер завершён";motion.noticeIcon="timer"
-    let petHost=NSHostingController(rootView:DesktopMascotView(art:nil,motion:motion,openControls:{},hideMascot:{},quit:{},lookChanged:{_ in},dragChanged:{},dragEnded:{},resetPosition:{},toggleTimer:{},toggleSleep:{},toggleTraining:{},toggleWorking:{},roam:{},feed:{},dismissNotice:{},openTool:{_ in},availability:[:]));petHost.sizingOptions=[]
+    let petHost=NSHostingController(rootView:DesktopMascotView(art:nil,motion:motion,seasonal:preview.seasonal,openControls:{},hideMascot:{},quit:{},lookChanged:{_ in},dragChanged:{},dragEnded:{},resetPosition:{},toggleTimer:{},toggleSleep:{},toggleTraining:{},toggleWorking:{},roam:{},feed:{},dismissNotice:{},openTool:{_ in},availability:[:]));petHost.sizingOptions=[]
     let petPanel=NSWindow(contentRect:NSRect(x:0,y:0,width:112,height:122),styleMask:[.borderless],backing:.buffered,defer:false)
     petPanel.isReleasedWhenClosed=false;petPanel.contentViewController=petHost;petPanel.setContentSize(NSSize(width:112,height:122));petHost.view.layoutSubtreeIfNeeded()
     guard let rep=petHost.view.bitmapImageRepForCachingDisplay(in:petHost.view.bounds),!petPanel.isVisible else{exit(1)}
@@ -1854,5 +2017,7 @@ if CommandLine.arguments.contains("--preview-test") {
     print("PASS: actual hidden 326×535 dashboard and 112×122 mascot render; scenarios, pair/custom/settings disclosures, dismissal and timer states; no visible window, stored preferences or external action.")
     exit(0)
 }
-if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}
+if CommandLine.arguments.contains("--seasonal-preview"){exit(MainActor.assumeIsolated{seasonalPreview()} ? 0:1)}
+if CommandLine.arguments.contains("--seasonal-test"){exit(seasonalSelfTest() ? 0:1)}
+if CommandLine.arguments.contains("--self-test") {exit(selfTest() && seasonalSelfTest() ? 0:1)}
 let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.run()

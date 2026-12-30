@@ -164,3 +164,57 @@ Local pet gaze and gestures on supported surfaces, authored atlas only when veri
 - Care: доступное дисковое место и физическая RAM, батарея/зарядка, тип локального сетевого пути, нагрев, энергосбережение и до 12 измерений только в текущем видимом сеансе. Таймер показывает длительность просмотра, не uptime ОС. Нет системной очистки, общесистемного CPU, чтения чужого кеша/SSID/IP или удаления приложений.
 - Проверки: полные unsigned Release сборки под generic iOS Simulator / watchOS Simulator, синтетические сценарии переноса/дедупликации/конфликта, ограничений/ссылок/файловой защиты, маршрутов, Care lease, заметок, настроек и питомца. Нативный UI privacy cover проверен в изолированном Mac-host preview синтетических данных. Установленные версии 0.22 (build 19) на физическом iPhone и Apple Watch проверены отдельно; это не подтверждает фактический запуск интерфейса, работу HealthKit, миграцию личных данных, VoiceOver, app-switcher timing или размещение виджетов. Старые приложения не удалялись.
 - Подробности и команда тестов: [HUB-QA.md](HUB-QA.md).
+
+## 0.23 (build 20) seasonal appearance
+Original peripheral pixel accessories (season determined by local Gregorian calendar and explicit hemisphere), decorative calendar snow/sun or user-selected snow/rain/sun/none. This is a themed costume, not actual measured weather or a forecast. Optional slow snow runs only while the pet is visible, moving, not in Reduce Motion, no critical focus/battery/sleep state, and the user allows motion. Optional New Year greeting is an observed local foreground one-shot for Dec 31 / Jan 1 of the same annual event, with explicit visible accessible greeting text and mark only on appearance, using the existing finite priority machine; low battery, running focus, explicit sleep and higher-priority touch/timer/charge reactions win. No new notification, location, permission, remote feed, music capture or external network. On iPhone optional OFF-by-default local active-scene brightness observation reacts only to a significant change with cooldown; never sets brightness. First valid observation establishes baseline; Watch has no equivalent, explicitly labelled. Seasonal settings are separate local-only preferences, not added to legacy schema-1 import/export or its visual reset. No actual user settings, health, media or private mascot assets in this candidate. No real live interaction or weather access verified. Separately, developer-signed local 0.23 build 20 installation was independently verified on physical iPhone and Apple Watch; neutral source-only build does not include that local artwork or signing material.
+
+## 0.23 HealthKit capability (host-only)
+
+The two existing Phone/Watch host targets now have the optional, separately
+approved HealthKit capability, single entitlement, and precise purpose strings.
+No new app ID, no HealthKit in keyboard/widgets, clinical data, background
+delivery, App Groups, CloudKit or sensor-record copying. Existing Health app
+permissions and data do not transfer. The installed base 0.22 was capability-off;
+this source patch by itself does not install or activate anything.
+
+Open Health from the main app by explicit tap, show the hidden section, then
+choose "Подключить показатели" for a single consolidated **read-only** scope:
+steps, walking/running distance, active energy, exercise, workouts, sleep, heart
+rate, resting heart rate, HRV, respiratory rate, oxygen saturation, VO₂ max,
+walking speed, body mass, body temperature (only types supported by that device).
+Apple's permission sheet is the user's choice. After returning, show the section
+again and choose Refresh; no metrics are queried on application launch or merely
+opening the screen. Per-metric read buttons and seven-day graphs remain explicit.
+Sensor values are in memory only, cleared when hidden/inactive, with no background
+delivery. Empty results do not prove permission was denied or that a value is normal.
+
+Writing remains separate: on iOS 18/watchOS 11+, select a new saved mood check-in
+made in this hub and individually confirm its export. Only its time and valence
+are written via HKStateOfMind, no notes, other scales or existing sensor copies;
+the system must grant that one write type. Imported old records remain excluded
+from repeat export. No automatic migration or bulk export. The ordinary local
+journal, old standalone Health/Care and private recovery states remain unchanged.
+
+Build checks: generic unsigned iPhone and Watch SDKs with enabled flag; pure
+synthetic exact 15-type planner, mood mapping, transfer and configuration checks.
+Native permission/runtime data access, physical launch and migration
+are not tested by this patch. Installation alone was separately verified for the signed local 0.23 build 20 on iPhone and Apple Watch. Config scope test:
+python3 Tests/HubHealthKitConfig/verify.py. See Apple [Configuring HealthKit access](https://developer.apple.com/documentation/xcode/configuring-healthkit-access)
+and [Authorizing access](https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data).
+
+### Happy Mac Home / StandBy widget expansion
+The existing `MacintoshPetLauncher` kind now also supplies systemSmall and systemMedium on iPhone. The two faces show the same static optional local pose/neutral fallback and real system-backed clock/date via `.currentDate` on iOS 18+; prior releases use labelled WidgetKit-controlled snapshots, not a continuously refreshed fake clock. Small is suitable for Apple's supported widget-family presentation in StandBy, medium for Home. Existing Lock Screen accessory families and Watch `MacintoshWatchPetLauncher` circular/rectangular/inline remain unchanged (Apple decides available surfaces and Smart Stack selection); no new Watch extension or changed IDs. Tap opens own pet and games. No App Groups, private state, animation, account, permission, health data or network. Add by native widget picker: Home long-press → Edit/Add Widget → Macintosh → Happy Mac; StandBy while charging in landscape on supported iPhone, touch and hold widget stack, add Happy Mac where offered; Watch Smart Stack/complication picker separately. Placement is an explicit user/System UI action; neither generic SDK build nor this code sets the actual Home/StandBy/Watch face. Separate 0.23 installation verified on both platforms; no actual widget placement, StandBy, Smart Stack or complication runtime verified.
+
+Synthetic date plan regression: `swiftc -parse-as-library Shared/WidgetPet.swift Tests/PetWidget/main.swift -o /tmp/pet-widget-test && /tmp/pet-widget-test` on macOS with current SDK.
+
+### Main screen groups
+The Health button remains its own direct destination. Device status and Settings
+are visually grouped under "Устройство" on iPhone and Watch, not inside Health.
+The two routes remain distinct, with 44-point action labels and no new permission.
+
+The universal Tools widget palette keeps 12 unique routes. The sixth medium tile
+is now Timer (original geometric hourglass), not the optional hidden Assistant.
+No sensitive Health/Care tiles, permissions or app groups were added.
+
+### 0.23 neutral verification
+Reconstructed public source from the exact published 0.22 manifest and overlaid the final 0.23 source changes; regenerated the Xcode project without local mascot assets. All five target versions are 0.23 build 20. Generic unsigned Release iOS Simulator and watchOS Simulator SDK builds and host-only configuration test passed independently, as did synthetic seasonal, pet interaction, widget date-plan, Health Hub and privacy tests. The Health runtime and transfer / Care code are byte-identical to 0.22; activation remains explicit and permission-governed, with no background access or expanded data handling. No private artwork, records, signing profiles or physical device IDs are included. No actual launch, permission, migration, widget placement, or real data access verified.

@@ -4,7 +4,11 @@ func check(_ value:Bool,_ label:String){guard value else{print("FAIL "+label);ex
 func reject(_ label:String,_ f:()throws->Void){do{try f();print("FAIL accepted "+label);exit(1)}catch{}}
 struct LegacyFixture:Encodable {let version:Int=2;let checkIns:[CheckIn]}
 do{
-    check(!HubHealthCapability.enabled,"new host HealthKit default disabled")
+    #if HUB_HEALTHKIT_ENABLED
+    check(HubHealthCapability.enabled,"approved host HealthKit enabled")
+    #else
+    check(!HubHealthCapability.enabled,"neutral no-capability build disabled")
+    #endif
     let t=Date(timeIntervalSinceReferenceDate:12_345)
     let fresh=CheckIn(time:t,mood:3,anxiety:1,energy:2,wellbeing:4,symptoms:["Стресс"],note:"Synthetic Unicode 👩🏽‍💻")
     let second=CheckIn(time:t.addingTimeInterval(60),mood:2,anxiety:nil,energy:nil,wellbeing:nil,note:"Synthetic")
@@ -33,7 +37,7 @@ do{
     unknown["unexpected"]=true
     reject("unknown field"){_ = try HubHealthImport.decode(JSONSerialization.data(withJSONObject:unknown))}
     reject("oversized data"){_ = try HubHealthImport.decode(Data(repeating:32,count:JournalSchema.maxBytes+1))}
-    check(MetricReadPlan.approved.count==15,"approved read list only 15")
+    check(MetricReadPlan.approved==["steps","distance","energy","exercise","workouts","sleep","pulse","restingPulse","hrv","respiration","oxygen","vo2","speed","weight","temperature"],"exact approved 15 read types")
     check(MetricReadPlan.validated([("steps","1"),("steps","2"),("bad","3"),("pulse","1"),("distance","4")])==["steps","distance"],"metric dedup and allowlist")
     check(MoodExportMapping.valence(0)==(-1) && MoodExportMapping.valence(4)==1 && MoodExportMapping.valence(5)==nil,"explicit mood mapping")
     var review=HealthPermissionReview()
