@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.12 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.13 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -96,6 +96,8 @@ Original Graphite Pixel Display font is bundled only within the application and 
 
 Explicit RUS/ENG/123/#+= tabs, active shift/caps, proportional keys, a wide space and stock-like compact RU rows with Ё/Ъ on the upper row. Same offline keyboard, no added permission or context access. Bro is a local editable draft/preset view on iPhone and Watch; only user-configured allowlisted official ChatGPT /dots URL, no prefilled personal route. iPhone explicit Copy and Open operations; Watch opens a configured link only if supported, no automatic copying/sending or account login. Drafts remain local.
 
-Verified 0.12 synthetic explicit tabs/proportional keys, allowlisted Bro route and draft cap, both exact local and neutral iPhone/Watch simulator SDK builds. No typed data, actual personal route, messaging or permission tested.
+### 0.13 app icon only
 
-Verified 0.12 physical iPhone in-place install and exact version; all existing app/widget/keyboard entitlements unchanged. Watch last verified 0.11 because 0.12 physical link was unavailable. Exact neutral and local both simulator SDK builds passed; pure keyboard/Bro route/draft tests passed. No runtime input, actual route, messages, permission, visual placement or keyboard enabling tested.
+Original public pixel-icon pack happy-mac-companion glyph, 32x32, generated to opaque 1024x1024 sRGB PNG with integer nearest-neighbor scaling and padding. Native AppIcon asset catalogs for iPhone and watchOS app targets; no private art, third-party icon modifications or new capabilities. All functionality and existing IDs unchanged.
+
+Exact local and neutral 0.13 generic simulator SDKs passed both targets. Official assetutil verified AppIcon 1024x1024 Icon Image renditions in both actual Assets.car payloads and CFBundlePrimaryIcon points to AppIcon. No runtime springboard visual check.

@@ -1,4 +1,4 @@
-# Macintosh System Care — 1.4 / локальный монитор
+# Macintosh System Care — 1.4.1 / локальный монитор
 
 Запустите «Macintosh System Care.app» на Mac (Apple Silicon, macOS 14+). Вверху появляется активная кнопка CARE с загрузкой CPU; меню показывает CPU, свободное место, батарею, открывает главную панель или штатные инструменты. Закрытие окна оставляет кнопку; «Завершить System Care» закрывает процесс. Автозагрузка не включена.
 
@@ -33,3 +33,7 @@ Version 1.4: in-memory bounded rolling session (last twelve actual measurements;
 Exact neutral source version 1.4 passed unsigned generic iOS and watchOS simulator SDK builds (no simulator launch). Separate local development-signed iPhone installation was independently verified; runtime UI not implied.
 
 Separate physical Watch development-signed installation of 1.4 was independently verified. Actual interface appearance was not tested by the installation procedure.
+
+Version 1.4.1 adds approved native AppIcon resources for Mac and mobile, no changed cleanup behavior. Separate local Mac and iPhone installation verified, Watch retains verified 1.4 due unavailable connection.
+
+Native AppIcon revision: the bundled ICNS is derived from original project pixel art; a clean native build verified the resource payload. No system icon replacement.

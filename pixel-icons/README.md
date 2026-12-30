@@ -56,3 +56,5 @@
 - [Использование Dock на Mac](https://support.apple.com/ru-ru/guide/mac-help/mh35859/mac)
 
 **Состояние выполнения:** оригинальная генерация проверена отдельно; в публичном пакете повторно декодированы все 54 исходных PNG, подтверждены точные цвета, размер, уникальность и индекс. Производные PNG/ICNS и preview не включены, Pillow-повторная генерация на Mac не проверена. Установка реальных ярлыков и фактическое отображение на твоих iPhone/Mac в рамках этой подготовки не производились.
+
+Four additional original semantic glyphs (keyboard, widgets, communications and toolbox) are found in Extension-Source-Pixel-32. They are separate from the original 54-glyph generator and are used for selected native app icons. No third-party or personal artwork.

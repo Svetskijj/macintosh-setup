@@ -1,4 +1,4 @@
-# Macintosh Health 1.3.2 · private offline check-in
+# Macintosh Health 1.3.4 · private offline check-in
 
 A quick local self-observation diary in the same retro visual style. This is **not a medical device, diagnostic tool, score of clinical risk, or treatment recommendation**. It does not suggest medication changes or send notifications. Optional user-selected mobile HealthKit access is described below.
 
@@ -30,3 +30,5 @@ Exact neutral source version 1.3.2 passed unsigned generic iOS and watchOS simul
 ### 1.3.2 Apple Health (optional, mobile only)
 
 One deliberate HealthKit permission request covers the 15 previously supported read types; after permission, select individual refresh or explicit bulk refresh. Thirteen quantity types support one-shot seven-day daily totals/means. No background read, sensor values retained, exported, or transmitted. Separate explicit confirmation on a selected mood row may request only State of Mind write permission (iOS 18+/watchOS 11+); no notes, batch export, automatic export or actual health data is included. Stable same-source sync ID limits duplicate selected writes. The local journal remains a distinct generic schema and storage namespace. Device permission is not granted by source publication; the owner must decide each system permission. Separate local physical iPhone and Watch 1.3.2 signed installations were independently verified. Runtime Health permissions were not requested and no actual data read/export was performed.
+
+Version 1.3.4: permission review lifecycle survives temporary system sheet focus changes without retaining sensor readings; high-contrast explicit controls, exact same approved 15 read types and individually confirmed mood write only. Native approved app icons for phone/Watch/Mac. Separate local iPhone 1.3.4 installation independently verified; Watch retains confirmed 1.3.2 due unavailable link. Local Mac icon version 1.2.1 installed, generic public source variant uses 1.3.4 version. No actual health permission/data or export exercised.

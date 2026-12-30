@@ -18,7 +18,7 @@ def config(name, settings):
     v=[obj(name+c,"XCBuildConfiguration",buildSettings={**settings,"SWIFT_OPTIMIZATION_LEVEL":"-Onone" if c=="Debug" else "-O"},name=c) for c in ["Debug","Release"]]
     return obj(name+"configs","XCConfigurationList",buildConfigurations=v,defaultConfigurationIsVisible=0,defaultConfigurationName="Release")
 def info(folder, ext=False, watch=False):
-    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.12","CFBundleVersion":"9"}
+    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.13","CFBundleVersion":"10"}
     if folder=="Keyboard":
         base["CFBundleDisplayName"]="Macintosh Keyboard"
         base["NSExtension"]={"NSExtensionPointIdentifier":"com.apple.keyboard-service","NSExtensionPrincipalClass":"$(PRODUCT_MODULE_NAME).GraphiteKeyboardController","NSExtensionAttributes":{"PrimaryLanguage":"ru-RU","IsASCIICapable":True,"PrefersRightToLeft":False,"RequestsOpenAccess":False}}
@@ -58,17 +58,19 @@ if "--local-mascot" in sys.argv:
 
 fontAsset=obj("graphitePixelFont","PBXFileReference",lastKnownFileType="file",path="Assets/GraphitePixelDisplay-Regular.ttf",sourceTree="<group>")
 fontLicense=obj("graphitePixelLicense","PBXFileReference",lastKnownFileType="text",path="Assets/GraphitePixelDisplay-LICENSE.txt",sourceTree="<group>")
+appIcons={folder:obj("appicon:"+folder,"PBXFileReference",lastKnownFileType="folder.assetcatalog",path=folder+"/Assets.xcassets",sourceTree="<group>") for folder in ("Phone","Watch")}
 products={}
 for name,folder,suffix,platform,sources in targetdefs:
     products[name]=obj("product:"+name,"PBXFileReference",explicitFileType="wrapper.application" if suffix=="app" else "wrapper.app-extension",includeInIndex=0,path=name+"."+suffix,sourceTree="BUILT_PRODUCTS_DIR")
 productgroup=obj("products","PBXGroup",children=list(products.values()),name="Products",sourceTree="<group>")
-rootgroup=obj("rootgroup","PBXGroup",children=list(files.values())+([asset] if asset else [])+([widgetAsset] if widgetAsset else [])+[fontAsset,fontLicense,productgroup],sourceTree="<group>")
+rootgroup=obj("rootgroup","PBXGroup",children=list(files.values())+([asset] if asset else [])+([widgetAsset] if widgetAsset else [])+[fontAsset,fontLicense]+list(appIcons.values())+[productgroup],sourceTree="<group>")
 project=ident("project")
 targids=[]
 for name,folder,suffix,platform,sources in targetdefs:
     isapp=suffix=="app"; ios=platform=="ios"
     settings={"PRODUCT_NAME":"$(TARGET_NAME)","PRODUCT_BUNDLE_IDENTIFIER":("local.macintoshtimer.phone" if ios else "local.macintoshtimer.watch")+("" if isapp else ".keyboard" if folder=="Keyboard" else ".widgets"),"INFOPLIST_FILE":folder+"/Info.plist","CODE_SIGN_STYLE":"Automatic","SDKROOT":"iphoneos" if ios else "watchos","SWIFT_VERSION":"5.0","GENERATE_INFOPLIST_FILE":"NO","SUPPORTED_PLATFORMS":"iphoneos iphonesimulator" if ios else "watchos watchsimulator","TARGETED_DEVICE_FAMILY":"1,2" if ios else "4","SKIP_INSTALL":"NO" if isapp else "YES","LD_RUNPATH_SEARCH_PATHS":["$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks"]}
     settings["IPHONEOS_DEPLOYMENT_TARGET" if ios else "WATCHOS_DEPLOYMENT_TARGET"]="17.0" if ios else "10.0"
+    if isapp: settings["ASSETCATALOG_COMPILER_APPICON_NAME"]="AppIcon"
     if not isapp: settings["APPLICATION_EXTENSION_API_ONLY"]="YES"
     if ios: settings["SUPPORTS_MACCATALYST"]="NO"
     phases=[]
@@ -76,6 +78,8 @@ for name,folder,suffix,platform,sources in targetdefs:
     phases.append(obj("sources:"+name,"PBXSourcesBuildPhase",buildActionMask=2147483647,files=builds,runOnlyForDeploymentPostprocessing=0))
     phases.append(obj("frameworks:"+name,"PBXFrameworksBuildPhase",buildActionMask=2147483647,files=[],runOnlyForDeploymentPostprocessing=0))
     resource_files=[obj("asset:"+name,"PBXBuildFile",fileRef=asset)] if isapp and asset else ([obj("widgetAsset:"+name,"PBXBuildFile",fileRef=widgetAsset)] if not isapp and folder!="Keyboard" and widgetAsset else [])
+    if isapp:
+        resource_files.append(obj("icon:"+name,"PBXBuildFile",fileRef=appIcons[folder]))
     if folder in ("Phone","Watch","Keyboard"):
         resource_files.append(obj("font:"+name,"PBXBuildFile",fileRef=fontAsset))
         resource_files.append(obj("fontLicense:"+name,"PBXBuildFile",fileRef=fontLicense))

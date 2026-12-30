@@ -204,6 +204,24 @@ struct GraphiteTheme {
     static let ink=Color(white:0.07)
     static let dim=Color(white:0.38)
 }
+enum ActionContrast {
+    static let enabledInk=1.0,enabledPaper=0.11,pressedPaper=0.25,disabledInk=0.16,disabledPaper=0.82
+    static func ratio(_ a:Double,_ b:Double)->Double{
+        func luminance(_ v:Double)->Double{v<=0.04045 ? v/12.92:pow((v+0.055)/1.055,2.4)}
+        let x=luminance(a),y=luminance(b);return (max(x,y)+0.05)/(min(x,y)+0.05)
+    }
+}
+struct GraphiteActionStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.font(.system(.body,design:.monospaced).weight(.semibold))
+            .foregroundStyle(Color(white:enabled ? ActionContrast.enabledInk:ActionContrast.disabledInk))
+            .frame(maxWidth:.infinity,minHeight:44).padding(.horizontal,6)
+            .background(Rectangle().fill(Color(white:enabled ? (configuration.isPressed ? ActionContrast.pressedPaper:ActionContrast.enabledPaper):ActionContrast.disabledPaper)))
+            .overlay(Rectangle().stroke(GraphiteTheme.ink,lineWidth:1))
+            .contentShape(Rectangle())
+    }
+}
 struct RetroPanel<Content:View>:View {
     let title:String
     @ViewBuilder var content:Content
@@ -394,8 +412,30 @@ enum MetricReadPlan {
         return result
     }
 }
+// Permission review and data visibility have independent lifecycles. A system
+// permission sheet may temporarily background the app; clearing private values
+// must not discard the user's eventual authorization-sheet completion.
+struct HealthPermissionReview {
+    private(set) var pending:UUID?
+    private(set) var batchReviewCompleted=false
+    mutating func begin(batch:Bool)->UUID? {
+        guard pending==nil else{return nil}
+        if batch{batchReviewCompleted=false}
+        let token=UUID();pending=token;return token
+    }
+    @discardableResult mutating func finish(_ token:UUID,batch:Bool,completed:Bool)->Bool {
+        guard pending==token else{return false}
+        pending=nil;if batch{batchReviewCompleted=completed};return true
+    }
+    // Deliberately preserves the pending permission result while data is cleared.
+    mutating func dataHidden(){}
+}
 #if os(iOS) || os(watchOS)
 import HealthKit
+func safeHealthError(_ error:Error)->String {
+    let e=error as NSError
+    return "Ошибка Apple Health (код \(e.code)). Проверь разрешения в штатном приложении."
+}
 // Read-only, requested through explicit consolidated or per-metric taps; no persisted values.
 enum PhysicalMetric:String,CaseIterable,Identifiable {
     case steps,distance,energy,exercise,workouts,sleep,pulse,restingPulse,hrv,respiration,oxygen,vo2,speed,weight,temperature
@@ -438,33 +478,52 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
     @Published var status:[PhysicalMetric:String]=[:]
     @Published var inProgress:PhysicalMetric?
     @Published private(set) var batchBusy=false
-    @Published private(set) var batchRequested=false
+    @Published private(set) var review=HealthPermissionReview()
+    var batchRequested:Bool{review.batchReviewCompleted}
+    var permissionPending:Bool{review.pending != nil}
     @Published private(set) var batchMessage=""
     private var generation=UUID()
     private var store:HKHealthStore?
-    var busy:Bool {batchBusy || inProgress != nil}
-    func clear() {generation=UUID();readings.removeAll();trends.removeAll();trendStatus.removeAll();status.removeAll();inProgress=nil;batchBusy=false;batchMessage=""}
+    var busy:Bool {permissionPending || batchBusy || inProgress != nil}
+    func clear() {generation=UUID();readings.removeAll();trends.removeAll();trendStatus.removeAll();status.removeAll();inProgress=nil;batchBusy=false;review.dataHidden();if !permissionPending{batchMessage=""}}
     static func supported() -> [(PhysicalMetric,HKSampleType)] {
         let candidates=PhysicalMetric.allCases.map{($0,$0.sampleType)}
         let keys=MetricReadPlan.validated(candidates.map{($0.0.rawValue,$0.1?.identifier)})
         return candidates.compactMap{m,type in guard keys.contains(m.rawValue),let type else{return nil};return(m,type)}
     }
+    // Apple reports whether review is needed, never whether read access was granted.
+    private func requestReview(_ read:Set<HKObjectType>,store:HKHealthStore)async throws->Bool {
+        let status=try await store.statusForAuthorizationRequest(toShare:[],read:read)
+        if status == .unnecessary{return false}
+        try await store.requestAuthorization(toShare:[],read:read)
+        return true
+    }
     func connect() async {
         guard !busy else{return}
         guard HKHealthStore.isHealthDataAvailable() else{batchMessage="Apple Health недоступно на устройстве";return}
         let types=Self.supported();guard !types.isEmpty else{batchMessage="Поддерживаемые типы недоступны";return}
-        let token=UUID();generation=token;batchBusy=true;batchRequested=false;batchMessage="Запрос разрешения…"
-        defer{if generation==token{batchBusy=false}}
+        guard let token=review.begin(batch:true) else{return}
+        batchMessage="Ожидаем окно Apple…"
         let hk=store ?? HKHealthStore();store=hk
         do {
-            // Exactly one Apple request for supported approved read types; no write permissions.
-            try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>(types.map{$0.1}))
-            guard generation==token else{return}
-            batchRequested=true
-            batchMessage="Запрос завершён. Разрешения выбирает Apple. Нажми «Обновить все»."
+            // Exactly one review request, if needed, for 15 approved read-only types.
+            let prompted=try await requestReview(Set<HKObjectType>(types.map{$0.1}),store:hk)
+            guard review.finish(token,batch:true,completed:true) else{return}
+            batchMessage=prompted ? "Запрос завершён. Нажми «Обновить все»." : "Apple уже обработала запрос. Нажми «Обновить все» или проверь разрешения ниже."
         }catch{
-            guard generation==token else{return};batchMessage="Не удалось запросить доступ. Можно выбрать показатель отдельно."
+            guard review.finish(token,batch:true,completed:false) else{return}
+            batchMessage=safeHealthError(error)
         }
+    }
+    private func requestMetricReview(_ type:HKSampleType,store:HKHealthStore)async throws {
+        guard !batchRequested else{return}
+        guard let token=review.begin(batch:false) else{return}
+        defer{review.finish(token,batch:false,completed:true)}
+        batchMessage="Ожидаем окно Apple…"
+        do {
+            let prompted=try await requestReview(Set<HKObjectType>([type]),store:store)
+            batchMessage=prompted ? "Запрос завершён. При необходимости нажми показатель ещё раз." : "Apple уже обработала запрос к показателю."
+        }catch{batchMessage=safeHealthError(error);throw error}
     }
     func refreshAll() async {
         guard !busy,batchRequested,HKHealthStore.isHealthDataAvailable() else{return}
@@ -489,11 +548,11 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
         let hk=store ?? HKHealthStore();store=hk
         do {
             // If not connected as a group, request only this selected metric.
-            if !batchRequested{try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))}
+            try await requestMetricReview(type,store:hk)
             guard generation==token else{return}
             await fetch(metric,type:type,store:hk,token:token)
         }catch{
-            guard generation==token else{return};status[metric]="Не удалось запросить доступ в Здоровье."
+            guard generation==token else{return};status[metric]=safeHealthError(error)
         }
     }
     func refreshTrend(_ metric:PhysicalMetric)async {
@@ -504,7 +563,7 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
         let hk=store ?? HKHealthStore();store=hk
         do {
             // Same approved type; history fetched only by the explicit seven-day button.
-            if !batchRequested{try await hk.requestAuthorization(toShare:[],read:Set<HKObjectType>([type]))}
+            try await requestMetricReview(type,store:hk)
             guard generation==token else{return}
             let now=Date(),dates=MetricDay.dates(now:now)
             guard let start=dates.first,let today=dates.last else{return}
@@ -522,7 +581,7 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
             trends[metric]=series
             trendStatus[metric]=series.contains(where:{$0.value != nil}) ? (metric.isTotal ? "Сумма за день; сегодня неполный день":"Средние доступные записи за день") : "Нет доступных записей или разрешения"
         }catch{
-            guard generation==token else{return};trendStatus[metric]="Не удалось получить график. Проверь доступ в Здоровье."
+            guard generation==token else{return};trendStatus[metric]=safeHealthError(error)
         }
     }
     private func fetch(_ metric:PhysicalMetric,type:HKSampleType,store:HKHealthStore,token:UUID)async{
@@ -533,7 +592,7 @@ struct PhysicalReading {let value:String;let sampleDate:Date?}
             // Apple intentionally does not distinguish denied read access from no records.
             status[metric]=reading==nil ? "Нет доступных записей или разрешения":"Из Apple Health"
         }catch{
-            guard generation==token else{return};status[metric]="Не удалось получить данные. Проверь доступ в Здоровье."
+            guard generation==token else{return};status[metric]=safeHealthError(error)
         }
     }
     static func get(_ metric:PhysicalMetric,_ type:HKSampleType,store:HKHealthStore,now:Date=Date())async throws->PhysicalReading? {
@@ -594,14 +653,27 @@ struct PhysicalMetricsView:View {
     @StateObject private var model=PhysicalMetricsModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var expanded=false
+    @State private var permissionHelp=false
     var body:some View {
         VStack(alignment:.leading,spacing:9) {
             Text("Один запрос на доступ к показателям. Только чтение, обновление по кнопке; данные не сохраняются.").font(.caption)
             HealthDisclosure("Показатели Apple Health",isExpanded:$expanded){
                 VStack(alignment:.leading,spacing:8) {
-                    Button{Task{await model.connect()}}label:{Label("Подключить показатели",systemImage:"link").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).tint(GraphiteTheme.ink).disabled(model.busy)
+                    Button{Task{await model.connect()}}label:{Label("Подключить показатели",systemImage:"link").frame(maxWidth:.infinity)}.buttonStyle(GraphiteActionStyle()).disabled(model.busy)
                     Button{Task{await model.refreshAll()}}label:{Label("Обновить все",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(model.busy || !model.batchRequested)
                     if !model.batchMessage.isEmpty{Text(model.batchMessage).font(.caption2)}
+                    if model.permissionPending{ProgressView().accessibilityLabel("Ожидаем ответ Apple")}
+                    HealthDisclosure("Разрешения в штатном Здоровье",isExpanded:$permissionHelp){
+                        VStack(alignment:.leading,spacing:5){
+                            Text("В окне Apple включи нужные категории и нажми «Разрешить». Если Apple уже запомнила выбор, окно повторно не появится.").font(.caption2)
+                            #if os(iOS)
+                            Text("Открой штатное «Здоровье» → профиль → Конфиденциальность → Приложения → Macintosh Health. Выбери доступ к нужным категориям и вернись сюда.").font(.caption2)
+                            #else
+                            Text("На Watch: Настройки → Здоровье → Приложения → Macintosh Health. Или проверь доступ в штатном «Здоровье» на iPhone.").font(.caption2)
+                            #endif
+                            Text("Приложение не может само включать системные разрешения. После выбора нажми «Обновить все».").font(.caption2)
+                        }.padding(.top,4)
+                    }
                     ForEach(PhysicalMetric.allCases){m in
                         VStack(alignment:.leading,spacing:4){
                             HStack{Text(m.title).font(.system(.caption,design:.monospaced)).bold();Spacer(minLength:2)}
@@ -673,7 +745,7 @@ struct MoodExportButton:View {
             let sample=HKStateOfMind(date:entry.time,kind:.momentaryEmotion,valence:valence,labels:[],associations:[],metadata:metadata)
             try await store.save(sample)
             sent=true;status="Отметка отправлена в Apple Health"
-        }catch{status="Не удалось отправить. Проверь доступ к Apple Health."}
+        }catch{status=safeHealthError(error)}
     }
 }
 #endif
@@ -730,7 +802,7 @@ struct MainView:View {
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:64),spacing:5)],spacing:5){ForEach(0..<5){i in MoodButton(index:i,selected:mood==i){mood=i}}}
                         #endif
                         Button{save()}label:{Text("Сохранить отметку").font(.system(.body,design:.monospaced)).frame(maxWidth:.infinity,minHeight:34)}
-                           .buttonStyle(.borderedProminent).tint(GraphiteTheme.ink).disabled(mood==nil)
+                           .buttonStyle(GraphiteActionStyle()).disabled(mood==nil)
                         HealthDisclosure("Дополнительно",isExpanded:$details){
                             VStack(alignment:.leading,spacing:10){
                                 Text("0 — нет / низко; 4 — сильно / высоко").font(.caption)
@@ -861,6 +933,24 @@ struct MacintoshHealthApp:App{
     }
     #if os(macOS)
     static func runTests(){
+        precondition(ActionContrast.ratio(ActionContrast.enabledInk,ActionContrast.enabledPaper)>7)
+        precondition(ActionContrast.ratio(ActionContrast.enabledInk,ActionContrast.pressedPaper)>7)
+        precondition(ActionContrast.ratio(ActionContrast.disabledInk,ActionContrast.disabledPaper)>7)
+        print("PASS: explicit primary button contrast >7:1 enabled/pressed/disabled")
+
+        var reviewGate=HealthPermissionReview()
+        let pendingReview=reviewGate.begin(batch:true)!
+        precondition(reviewGate.begin(batch:true)==nil)
+        reviewGate.dataHidden()
+        precondition(reviewGate.pending==pendingReview && !reviewGate.batchReviewCompleted)
+        precondition(reviewGate.finish(UUID(),batch:true,completed:true)==false)
+        precondition(reviewGate.finish(pendingReview,batch:true,completed:true))
+        precondition(reviewGate.pending==nil && reviewGate.batchReviewCompleted)
+        let failedReview=reviewGate.begin(batch:true)!
+        reviewGate.dataHidden()
+        precondition(reviewGate.finish(failedReview,batch:true,completed:false) && !reviewGate.batchReviewCompleted)
+        print("PASS: native permission-sheet completion survives data hide/background; duplicate/stale callbacks rejected (synthetic only)")
+
         let trendNow=Date(timeIntervalSince1970:1_800_000_000)
         let trendDays=MetricDay.dates(now:trendNow)
         precondition(trendDays.count==7 && trendDays.last==Calendar.current.startOfDay(for:trendNow))

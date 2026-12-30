@@ -7,6 +7,8 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
 fi
 mkdir -p "$P/BuildCache" "$APP/Contents/MacOS"
 cp "$P/Info.plist" "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp "$P/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 xcrun swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -module-cache-path "$P/BuildCache" -framework SwiftUI -framework AppKit "$P/Sources/MacintoshHealth.swift" -o "$APP/Contents/MacOS/MacintoshHealth"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
