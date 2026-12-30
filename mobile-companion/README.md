@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.16 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.17 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -112,4 +112,8 @@ Macintosh Calendar / Month adds medium and large full month grid and original pi
 
 Foreground native Clock with 12/24/system format, optional seconds, local date, existing stopwatch and timers. Separate Macintosh Clock widget in existing extensions, native system-backed currentDate on iOS 18 / watchOS 11 or later; labelled 15-minute snapshots on older supported OS. System controls scheduling and placement; native clock not replaced.
 
-Verification: exact combined generic iOS/watchOS SDK builds and native clock/route, timer, alerts, and month regression tests PASS. Physical iPhone 0.16 installed and independently verified; Watch disconnected, retains last verified 0.11. Gallery name Macintosh Clock; use native widget customization to add. No actual widget placement or runtime system clock test.
+### 0.17 Happy Mac-first main screen and module shortcuts
+
+Macintosh foreground app opens on the pet hero and secondary timer state, with a separate full timer sheet retaining the same model. Direct local module routes and one authenticated foreground AppShortcut (13 iPhone / 8 Watch module choices); Tools widget medium/large offers 6/12 independent local links. No new IDs, no automatic private data or camera access, no placed Home Screen shortcut assumed. Optional private owner-supplied art stays local; neutral source includes only original fallback.
+
+Verification: exact combined generic iOS/watchOS SDK builds and synthetic route, module metadata, timer/alert, clock and calendar regression tests PASS. Official signed physical iPhone 0.17 installed independently verified. Watch retains last verified 0.11 due disconnected transport. New display name Macintosh; no user Home Screen or shortcut placement modified. See [manual separate-icon guide](Home-Icons-Guide.txt).

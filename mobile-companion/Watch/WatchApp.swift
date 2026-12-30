@@ -2,53 +2,56 @@ import SwiftUI
 
 @main struct MacintoshWatch: App {
     @StateObject private var model = TimerModel()
-    @State private var controlsVisible=false
-    @State private var toolboxVisible=false
-    @State private var toolboxPage:ToolPage = .calc
-    @State private var toolboxNavigationToken=UUID()
-    @State private var settingsVisible=false
-    @State private var playgroundVisible=false
-    @State private var calendarVisible=false
-    @State private var remindersVisible=false
-    @State private var broVisible=false
+    @StateObject private var moduleRouter=ModuleLaunchRouter.shared
+    @State private var activeModule:ModuleLaunchRequest?
+    @State private var showModules=false
     @AppStorage("mobileContrast") private var highContrast=false
     var body: some Scene {
         WindowGroup {
             ScrollView {
-                Button {toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true} label:{
-                    GraphiteLiveClock(compact:true,showSettings:false)
-                }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
-                MobilePetScreen(model:model,controlsVisible:$controlsVisible)
-                    .preferredColorScheme(.dark)
-                Button {toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
-                    .accessibilityLabel("Открыть инструменты")
-                Button {settingsVisible=true} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
-                Button {playgroundVisible=true} label:{Label("Игры",systemImage:"gamecontroller").font(.caption2)}
-                Button {calendarVisible=true} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
-                Button {broVisible=true} label:{Label("Bro",systemImage:"bubble.left.and.bubble.right").font(.caption2)}
-                Button {remindersVisible=true} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
-            }
-            .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
-            .sheet(isPresented:$broVisible){BroMobileView()}
-            .sheet(isPresented:$calendarVisible){GraphiteCalendarView(demo:false)}
-            .sheet(isPresented:$remindersVisible){GraphiteRemindersView(demo:false)}
-            .sheet(isPresented:$playgroundVisible){
-                HappyMacPlayground { mood in PlaygroundSprite(mood:mood) }
-            }
-            .sheet(isPresented:$settingsVisible){CompanionSettingsView(model:model)}
-            .onOpenURL { url in
-                switch MobileRoute.parse(url,expectedScheme:"macintoshwatch") {
-                case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()
-                case .toolbox: toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true
-                case .clock: calendarVisible=false; playgroundVisible=false;controlsVisible=false;toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true
-                case .calendar: toolboxVisible=false; playgroundVisible=false; controlsVisible=false; calendarVisible=true
-                case .pet: toolboxVisible=false; calendarVisible=false; controlsVisible=false; playgroundVisible=true
-                case nil:break
+                VStack(spacing:8) {
+                    MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
+                        openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                    Button{showModules.toggle()}label:{HStack{Text("Модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}}.font(.caption)
+                    if showModules {
+                        VStack(spacing:4){
+                        Button {openModule(.toolbox)} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
+                        Button {openModule(.calendar)} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
+                        Button {openModule(.reminders)} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
+                        Button {openModule(.bro)} label:{Label("Бро",systemImage:"bubble.left.and.bubble.right").font(.caption2)}
+                        Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
+                        }
+                    }
                 }
+            }.preferredColorScheme(.dark)
+            .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
+            .onOpenURL { url in
+                if let route=MobileRoute.parse(url,expectedScheme:"macintoshwatch"){openModule(route)}
             }
-            .sheet(isPresented:$toolboxVisible) {
-                EmbeddedToolboxView(initialPage:toolboxPage).id(toolboxNavigationToken)
+            .onChange(of:moduleRouter.pending,initial:true){_,ticket in
+                if let ticket{Task{@MainActor in
+                    if let route=moduleRouter.consume(ticket){openModule(route)}
+                }}
             }
+            .sheet(item:$activeModule){request in moduleSheet(request.route).id(request.id)}
+        }
+    }
+    @MainActor private func openModule(_ route:MobileRoute){
+        guard route.supported(on:.watch) else{return}
+        if route == .timer{model.refresh()}
+        activeModule=ModuleLaunchRequest(route:route)
+    }
+    @ViewBuilder private func moduleSheet(_ route:MobileRoute)->some View {
+        switch route {
+        case .bro:BroMobileView()
+        case .calendar:GraphiteCalendarView(demo:false)
+        case .reminders:GraphiteRemindersView(demo:false)
+        case .pet:HappyMacPlayground {mood in PlaygroundSprite(mood:mood)}
+        case .settings:CompanionSettingsView(model:model)
+        case .toolbox,.clock:EmbeddedToolboxView(initialPage:route == .clock ? .clock:.calc).id(route)
+        case .timer:
+            ScrollView{TimerView(model:model)}.navigationTitle("Таймер")
+        case .camera,.video,.photos,.notes,.keyboard:EmptyView()
         }
     }
 }

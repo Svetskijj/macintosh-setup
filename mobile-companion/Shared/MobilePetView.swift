@@ -112,7 +112,7 @@ struct GenericPixelPet: View {
 
 struct MobilePetView: View {
     let pose:MobilePetPose
-    let controlsVisible:Bool
+    let animationAllowed:Bool
     let action:()->Void
     @StateObject private var artwork=MobilePetArtwork()
     @State private var visible=false
@@ -120,7 +120,7 @@ struct MobilePetView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("petMotionEnabled") private var petMotion=true
-    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && pose != .sleep && pose != .lowBattery && !controlsVisible}
+    private var animate:Bool {visible && phase == .active && !reduceMotion && petMotion && pose != .sleep && pose != .lowBattery && animationAllowed}
     private struct AnimationKey:Hashable { let pose:String; let enabled:Bool }
     var body: some View {
         Button(action:action) {
@@ -134,21 +134,20 @@ struct MobilePetView: View {
                     }
                 }
                 #if os(watchOS)
-                .frame(width:58,height:62)
+                .frame(width:89,height:96)
                 #else
-                .frame(width:100,height:104)
+                .frame(width:180,height:195)
                 #endif
                 .accessibilityHidden(true)
-                Image(systemName:controlsVisible ? "chevron.up" : "timer")
-                    .font(.system(.caption2,design:.monospaced))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                #if !os(watchOS)
+                Text("Коснись для игр").font(.caption2).foregroundStyle(.secondary)
+                #endif
             }
             .frame(minWidth:44,minHeight:44)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Питомец · "+pose.label)
-        .accessibilityHint(controlsVisible ? "Скрыть управление таймером" : "Открыть управление таймером")
+        .accessibilityHint("Открыть игры с питомцем")
         .onAppear {visible=true}
         .onDisappear {visible=false;frame=0}
         .task(id:AnimationKey(pose:pose.rawValue,enabled:animate)) {
@@ -169,12 +168,53 @@ struct MobilePetView: View {
     }
 }
 
-/// Shared mobile view: pet tap reveals the existing, same timer controls.
-/// One local status monitor serves both indicators and pose selection.
+
+/// Pet-first dashboard. The timer is a secondary entry with real state only;
+/// tapping the mascot opens its interactive playground, never toggles a timer.
+struct PetFirstHero<Artwork:View>:View {
+    let poseLabel:String
+    let modeLabel:String
+    let openGames:()->Void
+    let openMode:()->Void
+    @ViewBuilder let artwork:()->Artwork
+    private var titleSize:CGFloat {
+        #if os(watchOS)
+        15
+        #else
+        25
+        #endif
+    }
+    var body:some View {
+        VStack(spacing:5) {
+            Text("HAPPY MAC")
+                .font(.custom("GraphitePixelDisplay-Regular",size:titleSize,relativeTo:.title))
+                .lineLimit(1).minimumScaleFactor(0.65)
+            artwork()
+            Text(poseLabel).font(.system(.caption,design:.monospaced).weight(.medium))
+                .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            HStack(spacing:6) {
+                Button(action:openGames) {
+                    Label("Игры",systemImage:"gamecontroller")
+                        .font(.system(.caption,design:.monospaced).weight(.semibold))
+                        .frame(maxWidth:.infinity,minHeight:38)
+                }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                Button(action:openMode) {
+                    Label("Режим",systemImage:"sparkles")
+                        .font(.system(.caption,design:.monospaced))
+                        .frame(maxWidth:.infinity,minHeight:38)
+                }.buttonStyle(.bordered)
+                    .accessibilityLabel("Режим питомца: "+modeLabel)
+            }
+        }.frame(maxWidth:.infinity)
+    }
+}
 struct MobilePetScreen: View {
     @ObservedObject var model:TimerModel
     @StateObject private var status=DeviceStatusModel()
-    @Binding var controlsVisible:Bool
+    let foregroundVisible:Bool
+    let openGames:()->Void
+    let openTimer:()->Void
+    let openClock:()->Void
     @State private var mode:MobilePetMode = .automatic
     @State private var petMenu=false
     @AppStorage("petShowStatusStrip") private var statusStrip=true
@@ -185,67 +225,64 @@ struct MobilePetScreen: View {
                 noNetwork:status.connection == .unavailable,session:model.state,mode:mode)
     }
     var body:some View {
-        VStack(spacing:7) {
-            if statusStrip {DeviceStatusStrip(model:status)}
-            MobilePetView(pose:pose,controlsVisible:controlsVisible){controlsVisible.toggle()}
-            if controlsVisible {
-                TimerView(model:model)
-            } else if model.state.phase == .running {
-                TimelineView(.periodic(from:.now,by:1)) { context in
-                    let seconds=model.state.seconds(at:context.date)
-                    Text(String(format:"%02d:%02d",seconds/60,seconds%60))
-                        .font(.system(.title3,design:.monospaced)).monospacedDigit()
-                        .accessibilityLabel("Осталось \(seconds/60) мин \(seconds%60) сек")
-                        .onChange(of:seconds){_,value in if value==0 {model.refresh()}}
-                }
-            } else {
-                let seconds=model.state.seconds(at:Date())
-                Text(String(format:"%02d:%02d",seconds/60,seconds%60))
-                    .font(.system(.title3,design:.monospaced)).monospacedDigit()
-                    .accessibilityLabel("Таймер · "+model.state.kind.label)
-                    .accessibilityValue("\(seconds/60) мин \(seconds%60) сек")
+        VStack(spacing:8) {
+            PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:{petMenu=true}) {
+                MobilePetView(pose:pose,animationAllowed:foregroundVisible,action:openGames)
             }
-            if !controlsVisible {
-                HStack(spacing:6) {
-                    Button(action:model.toggle) {
-                        Image(systemName:model.state.phase == .running ? "pause.fill":"play.fill")
-                            .frame(maxWidth:.infinity,minHeight:44)
-                            .foregroundStyle(.black)
-                            .background(.white,in:Capsule())
-                    }
-                    .accessibilityLabel(model.state.phase == .running ? "Пауза":"Запустить таймер")
-                    Button { petMenu=true } label: {
-                        Image(systemName:mode.symbol)
-                            .frame(maxWidth:.infinity,minHeight:44)
-                            .background(.white.opacity(0.13),in:Capsule())
-                    }
-                    .accessibilityLabel("Настроение питомца: "+mode.label)
-                }
-                .buttonStyle(.plain)
-                .confirmationDialog("Питомец",isPresented:$petMenu,titleVisibility:.visible) {
-                    ForEach(MobilePetMode.allCases) { choice in
-                        Button(choice.label) { mode=choice }
-                    }
-                    Button("Отмена",role:.cancel){}
-                }
-                HStack(spacing:2) {
-                    Image(systemName:model.state.kind.symbol)
-                    Text(model.state.kind.label)
-                    Spacer(minLength:0)
-                    Image(systemName:mode.symbol).accessibilityLabel(mode.label)
-                }
-                .font(.caption2).foregroundStyle(.secondary)
+            if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
+            Button(action:openClock) {
+                GraphiteLiveClock(compact:true,showSettings:false)
+            }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
+            Button(action:openTimer) {timerSummary}
+                .buttonStyle(.plain).accessibilityHint("Открыть управление таймером")
+        }
+        .confirmationDialog("Режим питомца",isPresented:$petMenu,titleVisibility:.visible) {
+            ForEach(MobilePetMode.allCases) { choice in
+                Button(choice.label){mode=choice}
             }
+            Button("Отмена",role:.cancel){}
+        } message:{
+            Text("В автоматическом режиме питомец реагирует на реальное состояние устройства и таймера. Активный фокус и низкий заряд имеют приоритет.")
         }
         .task(id:mode) {
             guard mode == .exercise else{return}
             do {try await Task.sleep(nanoseconds:30_000_000_000)} catch {return}
-            guard !Task.isCancelled, mode == .exercise else{return}
+            guard !Task.isCancelled,mode == .exercise else{return}
             mode = .automatic
         }
+        .onChange(of:foregroundVisible){_,visible in if visible {model.refresh()}}
         .onChange(of:phase){_,value in
             if value == .active {model.refresh()}
             else if mode == .exercise {mode = .automatic}
         }
+    }
+    private var timerSummary:some View {
+        HStack(spacing:6) {
+            Image(systemName:"timer").font(.caption)
+            Text("Таймер").font(.system(.caption,design:.monospaced).weight(.semibold))
+            Spacer(minLength:2)
+            if model.state.phase == .running && phase == .active && foregroundVisible {
+                TimelineView(.periodic(from:.now,by:1)) { context in
+                    let seconds=model.state.seconds(at:context.date)
+                    Text(String(format:"%02d:%02d",seconds/60,seconds%60))
+                        .font(.system(.caption,design:.monospaced)).monospacedDigit()
+                        .accessibilityLabel("Осталось \(seconds/60) мин \(seconds%60) сек")
+                        .onChange(of:seconds,initial:true){_,value in if value==0 {model.refresh()}}
+                }
+            } else if model.state.phase == .paused {
+                let seconds=model.state.seconds(at:Date())
+                Text("Пауза "+String(format:"%02d:%02d",seconds/60,seconds%60))
+                    .font(.caption2.monospaced()).lineLimit(1).minimumScaleFactor(0.7)
+            } else if model.state.phase == .finished {
+                Text("Готово").font(.caption2)
+            } else if model.state.phase == .running {
+                Text("Работает").font(.caption2)
+            } else {
+                Text("Открыть").font(.caption2).foregroundStyle(.secondary)
+            }
+            Image(systemName:"chevron.right").font(.caption2)
+        }.padding(7).frame(minHeight:38)
+            .overlay(Rectangle().stroke(.foreground.opacity(0.28),lineWidth:1))
+            .accessibilityElement(children:.combine)
     }
 }

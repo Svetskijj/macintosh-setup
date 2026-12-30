@@ -56,15 +56,31 @@ struct Session: Codable, Hashable, Sendable {
 
 
 // Strict local routes. No external URL, network call, imported data or automatic transfer.
-enum MobileRoute:String {
-    case timer, toolbox, calendar, pet, clock
+enum MobilePlatform {case phone, watch}
+enum MobileRoute:String,CaseIterable,Identifiable,Sendable {
+    case timer, toolbox, calendar, pet, clock, camera, video, photos, notes, settings, reminders, bro, keyboard
+    var id:String{rawValue}
+    func supported(on platform:MobilePlatform)->Bool {
+        switch platform {
+        case .phone:return true
+        case .watch:
+            switch self{
+            case .timer,.toolbox,.calendar,.pet,.clock,.settings,.reminders,.bro:return true
+            case .camera,.video,.photos,.notes,.keyboard:return false
+            }
+        }
+    }
     static func parse(_ url:URL, expectedScheme:String)->Self? {
         guard let c=URLComponents(url:url,resolvingAgainstBaseURL:false),
               c.scheme?.lowercased()==expectedScheme.lowercased(),
               c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,
               c.path.isEmpty || c.path=="/",
-              let host=c.host?.lowercased() else{return nil}
-        return Self(rawValue:host)
+              let host=c.host?.lowercased(),let route=Self(rawValue:host) else{return nil}
+        switch expectedScheme.lowercased(){
+        case "macintoshcompanion":return route.supported(on:.phone) ? route:nil
+        case "macintoshwatch":return route.supported(on:.watch) ? route:nil
+        default:return nil
+        }
     }
 }
 

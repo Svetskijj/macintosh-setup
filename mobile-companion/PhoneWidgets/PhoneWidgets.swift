@@ -366,12 +366,80 @@ struct PhonePetWidgetView:View {
             .widgetURL(petURL).containerBackground(.black,for:.widget)
     }
 }
+// MARK: - Macintosh module palette (existing Tools widget kind)
+struct ModulePaletteItem:Identifiable {
+    let route:String
+    let title:String
+    let rows:[UInt32]
+    var id:String{route}
+    var url:URL{URL(string:"macintoshcompanion://"+route)!}
+    static let all:[Self]=[
+        .init(route:"calendar",title:"Календарь",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00300C00, 0x00300C00, 0x00300C00, 0x07FFFFE0, 0x07FFFFE0, 0x06300C60, 0x06000060, 0x06000060, 0x07FFFFE0, 0x07FFFFE0, 0x067E1860, 0x067E1860, 0x06067860, 0x06067860, 0x067E1860, 0x067E1860, 0x06061860, 0x06061860, 0x067E7E60, 0x067E7E60, 0x06000060, 0x07FFFFE0, 0x07FFFFE0, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"camera",title:"Камера",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x001FF800, 0x003FFC00, 0x00300C00, 0x0FF00FF0, 0x0FE007F0, 0x0C07C330, 0x0C0FE330, 0x0C1C7030, 0x0C383830, 0x0C301830, 0x0C301830, 0x0C301830, 0x0C383830, 0x0C1C7030, 0x0C0FE030, 0x0C07C030, 0x0FFFFFF0, 0x0FFFFFF0, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"photos",title:"Фото",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFFE0, 0x07FFFFE0, 0x06000060, 0x06380060, 0x067C0060, 0x067C0060, 0x067C0060, 0x06380060, 0x06000060, 0x06020460, 0x06070C60, 0x060F8E60, 0x061F9E60, 0x061FDE60, 0x063FFF60, 0x067FFF60, 0x06FFFFE0, 0x07FFFFE0, 0x07FFFFE0, 0x07FFFFE0, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"clock",title:"Часы",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000FE000, 0x003FF800, 0x00711C00, 0x01C00700, 0x01818300, 0x03018180, 0x060180C0, 0x060180C0, 0x0C018060, 0x0C018060, 0x0C038060, 0x0E038060, 0x0C03C060, 0x0C007060, 0x0C001C60, 0x060004C0, 0x060000C0, 0x03000180, 0x01800300, 0x01C00700, 0x00701C00, 0x003FF800, 0x000FE000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"pet",title:"Happy Mac",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFE00, 0x07FFFF00, 0x06000780, 0x060005C0, 0x067FE4E0, 0x06402460, 0x0650A460, 0x06402460, 0x06402460, 0x06402460, 0x0650A460, 0x064F2460, 0x06402460, 0x067FE460, 0x06000460, 0x06000460, 0x0673E460, 0x0673E460, 0x06000460, 0x07FFFFE0, 0x060003C0, 0x07FFFF00, 0x07FFFE00, 0x01F07800, 0x00007800, 0x00000000, 0x00000000]),
+        .init(route:"bro",title:"Бро",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07FFFE00, 0x07FFFF00, 0x06000780, 0x1E0005D8, 0x1E7FE4F8, 0x06402460, 0x0650A460, 0x06402460, 0x06402460, 0x06402460, 0x0650A460, 0x064F2460, 0x06402460, 0x067FE460, 0x06000460, 0x06000460, 0x0673E460, 0x0673E460, 0x06000460, 0x07FFFFE0, 0x060003C0, 0x07FFFF00, 0x07FFFE00, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"notes",title:"Блокнот",rows:[0x00000000, 0x00000000, 0x00000000, 0x00301800, 0x00301800, 0x01FFFFC0, 0x01FFFFC0, 0x01B018C0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01FFFFC0, 0x01FFFFC0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x018000C0, 0x01BFFCC0, 0x018000C0, 0x018000C0, 0x01FFFFC0, 0x01FFFFC0, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"reminders",title:"Напоминания",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x07E00000, 0x04400000, 0x06C7FFE0, 0x0547FFE0, 0x07C00000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"settings",title:"Настройки",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00008000, 0x0001E000, 0x0041E000, 0x0063F000, 0x00FFFF00, 0x00FFFFC0, 0x00FFFF80, 0x00FC3F80, 0x00FB9F00, 0x07F44F00, 0x07E82780, 0x0FE827C0, 0x0FE827E0, 0x01E447E0, 0x00F38FE0, 0x00F81F00, 0x01FC3F00, 0x01FFFF00, 0x03FFFF00, 0x00FFFF00, 0x000FC600, 0x00078200, 0x00078000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"toolbox",title:"Инструменты",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x001FF800, 0x001FF800, 0x00181800, 0x00181800, 0x001FF800, 0x0FFFFFF0, 0x0FFFFFF0, 0x0C000030, 0x0C000030, 0x0FFFFFF0, 0x0C03FC30, 0x0C038C30, 0x0C039C30, 0x0C07F830, 0x0C0FF030, 0x0C1F8030, 0x0C3F0030, 0x0C7E0030, 0x0CFC0030, 0x0CF80030, 0x0FFFFFF0, 0x0FFFFFF0, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"video",title:"Видео",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0FFFFFF0, 0x0FFFFFF0, 0x0C000030, 0x0C000030, 0x0C000030, 0x0C040030, 0x0C070030, 0x0C07C030, 0x0C07F030, 0x0C07C030, 0x0C070030, 0x0C040030, 0x0C000030, 0x0C000030, 0x0C000030, 0x0FFFFFF0, 0x0FFFFFF0, 0x00000000, 0x00000000, 0x001FFC00, 0x001FFC00, 0x00000000, 0x00000000, 0x00000000, 0x00000000]),
+        .init(route:"keyboard",title:"Клавиатура",rows:[0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x1FFFFFF8, 0x1FFFFFF8, 0x18000018, 0x1B333318, 0x1B333318, 0x18000018, 0x18000018, 0x1B333318, 0x1B333318, 0x18000018, 0x18000018, 0x1B3FFE78, 0x1B3FFE78, 0x18000018, 0x18000018, 0x1FFFFFF8, 0x1FFFFFF8, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000])
+    ]
+}
+struct ModulePaletteTile:View {
+    let item:ModulePaletteItem
+    let large:Bool
+    var body:some View {
+        VStack(spacing:2){
+            Canvas{ctx,size in
+                let px=min(size.width,size.height)/32
+                let x0=(size.width-32*px)/2,y0=(size.height-32*px)/2
+                var path=Path()
+                for(y,row) in item.rows.enumerated(){for x in 0..<32 where row & (UInt32(1) << UInt32(31-x)) != 0{
+                    path.addRect(CGRect(x:x0+CGFloat(x)*px,y:y0+CGFloat(y)*px,width:px,height:px))
+                }}
+                ctx.fill(path,with:.foreground)
+            }.frame(width:large ? 34:25,height:large ? 34:25).accessibilityHidden(true)
+            Text(item.title).font(.system(size:large ? 11:10,weight:.semibold,design:.monospaced))
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }.frame(maxWidth:.infinity,minHeight:large ? 54:40)
+            .overlay(Rectangle().stroke(.foreground.opacity(0.28),lineWidth:1))
+            .accessibilityElement(children:.ignore).accessibilityLabel("Открыть "+item.title)
+    }
+}
+/// All tiles are independent native WidgetKit Links in medium/large families.
+struct PhoneModulePaletteView:View {
+    let large:Bool
+    private var modules:[ModulePaletteItem]{Array(ModulePaletteItem.all.prefix(large ? 12:6))}
+    var body:some View {
+        VStack(alignment:.leading,spacing:4){
+            HStack(spacing:3){
+                Image(systemName:"square.grid.2x2").font(.caption2)
+                Text("MACINTOSH MODULES").font(.system(.caption2,design:.monospaced).weight(.bold))
+                Spacer(minLength:0)
+            }.lineLimit(1).minimumScaleFactor(0.65)
+            ForEach(0..<(large ? 4:2),id:\.self){row in
+                HStack(spacing:4){
+                    ForEach(0..<3,id:\.self){col in
+                        let item=modules[row*3+col]
+                        Link(destination:item.url){ModulePaletteTile(item:item,large:large)}
+                    }
+                }
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+    }
+}
+
 struct PhoneToolsWidgetView:View {
     @Environment(\.widgetFamily) private var family
     var body:some View {
         Group {
             if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(family) {
                 RetroAccessoryLauncher(family:family,action:.tools)
+            } else if family == .systemMedium || family == .systemLarge {
+                PhoneModulePaletteView(large:family == .systemLarge)
             } else {
                 VStack(alignment:.leading,spacing:6) {
                 StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -386,14 +454,21 @@ struct PhoneToolsWidgetView:View {
         }.widgetURL(toolsURL).containerBackground(.black,for:.widget)
     }
 }
+struct StaticModulePaletteProvider:TimelineProvider {
+    func placeholder(in context:Context)->LauncherEntry{LauncherEntry(date:.now)}
+    func getSnapshot(in context:Context,completion:@escaping(LauncherEntry)->Void){completion(placeholder(in:context))}
+    func getTimeline(in context:Context,completion:@escaping(Timeline<LauncherEntry>)->Void){
+        completion(Timeline(entries:[LauncherEntry(date:.now)],policy:.never))
+    }
+}
 struct PhoneToolsWidget:Widget {
     var body:some WidgetConfiguration {
-        StaticConfiguration(kind:"MacintoshToolsLauncher",provider:LauncherProvider()) { _ in
+        StaticConfiguration(kind:"MacintoshToolsLauncher",provider:StaticModulePaletteProvider()) { _ in
             PhoneToolsWidgetView()
         }
-        .configurationDisplayName("Macintosh Tools")
-        .description("Quick access to the local calculator, tools and focus timer. No personal data.")
-        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
+        .configurationDisplayName("Macintosh Modules")
+        .description("Средний и большой виджет с отдельными переходами в модули. Маленький и Lock Screen открывают инструменты. Не показывает личные данные.")
+        .supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
 

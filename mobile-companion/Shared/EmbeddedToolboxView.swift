@@ -267,3 +267,76 @@ struct GraphiteLiveClock:View {
         }
     }
 }
+
+
+// MARK: - Native module App Action / App Shortcuts
+import AppIntents
+
+struct ModuleLaunchRequest:Identifiable,Equatable {
+    let id=UUID()
+    let route:MobileRoute
+}
+/// One in-process foreground request, retained until the app scene consumes it.
+/// No persistence, shared group, external URL, private data or repeated execution.
+@MainActor final class ModuleLaunchRouter:ObservableObject {
+    static let shared=ModuleLaunchRouter()
+    @Published private(set) var pending:ModuleLaunchRequest?
+    func request(_ route:MobileRoute){
+        #if os(watchOS)
+        guard route.supported(on:.watch) else{return}
+        #else
+        guard route.supported(on:.phone) else{return}
+        #endif
+        pending=ModuleLaunchRequest(route:route)
+    }
+    func consume(_ ticket:ModuleLaunchRequest)->MobileRoute? {
+        guard pending?.id==ticket.id else{return nil}
+        pending=nil;return ticket.route
+    }
+}
+enum MacintoshModule: String,AppEnum {
+    case timer, toolbox, calendar, pet, clock, settings, reminders, bro
+    #if os(iOS)
+    case camera, video, photos, notes, keyboard
+    #endif
+    static var typeDisplayRepresentation:TypeDisplayRepresentation = "Macintosh module"
+    #if os(iOS)
+    static var caseDisplayRepresentations:[MacintoshModule:DisplayRepresentation]=[
+        .timer:"Таймер",.toolbox:"Инструменты",.calendar:"Календарь",
+        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Бро",
+        .camera:"Камера",.video:"Видео",.photos:"Фото",.notes:"Блокнот",.keyboard:"Клавиатура"
+    ]
+    #else
+    static var caseDisplayRepresentations:[MacintoshModule:DisplayRepresentation]=[
+        .timer:"Таймер",.toolbox:"Инструменты",.calendar:"Календарь",
+        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Бро"
+    ]
+    #endif
+    var route:MobileRoute?{MobileRoute(rawValue:rawValue)}
+}
+/// Opens a screen only. The intent does not access Calendar, Photos, camera,
+/// microphone, messages or local draft text, and does not start a timer.
+struct OpenMacintoshModuleIntent:OpenIntent {
+    static var title:LocalizedStringResource = "Открыть модуль Macintosh"
+    static var description=IntentDescription("Открывает выбранный экран приложения. Не выполняет действия с данными.")
+    static var openAppWhenRun:Bool=true
+    static var authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @Parameter(title:"Модуль") var target:MacintoshModule
+    static var parameterSummary:some ParameterSummary {
+        Summary("Открыть \(\.$target)")
+    }
+    init(){}
+    init(target:MacintoshModule){self.target=target}
+    @MainActor func perform()async throws->some IntentResult {
+        if let route=target.route{ModuleLaunchRouter.shared.request(route)}
+        return .result()
+    }
+}
+struct MacintoshAppShortcuts:AppShortcutsProvider {
+    static var shortcutTileColor:ShortcutTileColor = .grayBlue
+    static var appShortcuts:[AppShortcut] {
+        AppShortcut(intent:OpenMacintoshModuleIntent(),
+                    phrases:["Open \(\.$target) in \(.applicationName)","Открой \(\.$target) в \(.applicationName)"],
+                    shortTitle:"Open Module",systemImageName:"square.grid.2x2")
+    }
+}
