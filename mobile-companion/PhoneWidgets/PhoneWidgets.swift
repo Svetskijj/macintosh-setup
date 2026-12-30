@@ -188,6 +188,140 @@ struct PhoneLauncher: Widget {
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
+// MARK: - Macintosh Month
+struct MonthGrid {
+    let days:[Date?]
+    let weekdays:[String]
+    init(date:Date, calendar:Calendar = .autoupdatingCurrent) {
+        let start=calendar.dateInterval(of:.month,for:date)?.start ?? calendar.startOfDay(for:date)
+        let count=calendar.range(of:.day,in:.month,for:date)?.count ?? 1
+        let offset=(calendar.component(.weekday,from:start)-calendar.firstWeekday+7)%7
+        weekdays=(0..<7).map { calendar.shortStandaloneWeekdaySymbols[(calendar.firstWeekday-1+$0)%7].uppercased() }
+        var result=Array<Date?>(repeating:nil,count:offset)
+        result += (0..<count).map{calendar.date(byAdding:.day,value:$0,to:start)}
+        result += Array<Date?>(repeating:nil,count:max(0,42-result.count))
+        days=result
+    }
+}
+/// Original block glyphs; no font download or app-private art needed.
+struct MonthPixelClock:View {
+    let date:Date
+    private let glyphs:[Character:[String]]=[
+        "0":["11111","10001","10011","10101","11001","10001","11111"],
+        "1":["00100","01100","00100","00100","00100","00100","01110"],
+        "2":["11111","00001","00001","11111","10000","10000","11111"],
+        "3":["11111","00001","00001","01111","00001","00001","11111"],
+        "4":["10001","10001","10001","11111","00001","00001","00001"],
+        "5":["11111","10000","10000","11111","00001","00001","11111"],
+        "6":["11111","10000","10000","11111","10001","10001","11111"],
+        "7":["11111","00001","00010","00100","01000","01000","01000"],
+        "8":["11111","10001","10001","11111","10001","10001","11111"],
+        "9":["11111","10001","10001","11111","00001","00001","11111"],
+        ":":["0","1","1","0","1","1","0"]
+    ]
+    private var display:String {
+        let cal=Calendar.autoupdatingCurrent
+        return String(format:"%02d:%02d",cal.component(.hour,from:date),cal.component(.minute,from:date))
+    }
+    var body:some View {
+        Canvas { ctx,size in
+            let chars=Array(display)
+            let width=chars.reduce(0){$0+($1==":" ? 1:5)}+max(0,chars.count-1)
+            let px=max(1,floor(min(size.width/CGFloat(width),size.height/7)))
+            var x=floor((size.width-CGFloat(width)*px)/2)
+            let y=floor((size.height-7*px)/2)
+            var path=Path()
+            for char in chars {
+                if let rows=glyphs[char] {
+                    for (r,row) in rows.enumerated() {
+                        for (c,b) in row.enumerated() where b=="1" { path.addRect(CGRect(x:x+CGFloat(c)*px,y:y+CGFloat(r)*px,width:px,height:px)) }
+                    }
+                }
+                x+=CGFloat(char==":" ? 2:6)*px
+            }
+            ctx.fill(path,with:.foreground)
+        }
+        .accessibilityLabel("Снимок времени")
+        .accessibilityValue(display)
+    }
+}
+struct RetroMonthPanel:View {
+    let date:Date
+    let large:Bool
+    private var cal:Calendar{.autoupdatingCurrent}
+    private var grid:MonthGrid{MonthGrid(date:date,calendar:cal)}
+    var body:some View {
+        Group {
+            if large {
+                VStack(spacing:8) {
+                    HStack(spacing:12){clockPanel; datePanel}
+                    Divider().overlay(.white.opacity(0.35))
+                    monthPanel
+                }
+            } else {
+                HStack(spacing:9) {
+                    VStack(alignment:.leading,spacing:4){clockPanel; datePanel}
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                    Rectangle().fill(.white.opacity(0.35)).frame(width:1)
+                    monthPanel.frame(maxWidth:.infinity)
+                }
+            }
+        }.foregroundStyle(.white).frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private var clockPanel:some View {
+        VStack(alignment:.leading,spacing:3) {
+            HStack(spacing:4) {
+                Image(systemName:"clock").font(.system(size:10,weight:.semibold))
+                Text("MACINTOSH").font(.system(size:9,weight:.bold,design:.monospaced))
+            }.lineLimit(1).minimumScaleFactor(0.65)
+            MonthPixelClock(date:date).frame(height:large ? 42:30)
+            Text("СНИМОК ВРЕМЕНИ").font(.system(size:8,weight:.medium,design:.monospaced)).foregroundStyle(.white.opacity(0.75))
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var datePanel:some View {
+        VStack(alignment:.leading,spacing:0) {
+            Text(date,format:.dateTime.day()).font(.system(size:large ? 40:28,weight:.black,design:.monospaced)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(date,format:.dateTime.weekday(.wide)).font(.system(size:large ? 14:10,weight:.semibold,design:.monospaced))
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }.accessibilityElement(children:.combine).frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var monthPanel:some View {
+        VStack(spacing:large ? 5:2) {
+            HStack {
+                Text(date,format:.dateTime.month(.wide).year()).font(.system(size:large ? 18:12,weight:.bold,design:.monospaced))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                Spacer(minLength:0)
+                Image(systemName:"calendar").font(.system(size:large ? 13:9,weight:.semibold))
+            }
+            HStack(spacing:2) {
+                ForEach(0..<7,id:\.self) { i in
+                    Text(grid.weekdays[i]).font(.system(size:large ? 12:8,weight:.bold,design:.monospaced))
+                        .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
+                }
+            }.foregroundStyle(.white.opacity(0.78)).accessibilityHidden(true)
+            ForEach(0..<6,id:\.self) { row in
+                HStack(spacing:2) {
+                    ForEach(0..<7,id:\.self) { col in
+                        let d=grid.days[row*7+col]
+                        let today=d.map{cal.isDate($0,inSameDayAs:date)} ?? false
+                        Text(d.map{String(cal.component(.day,from:$0))} ?? " ")
+                            .font(.system(size:large ? 15:10,weight:today ? .black:.medium,design:.monospaced))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                            .foregroundStyle(today ? .black:.white)
+                            .background(today ? .white:Color.white.opacity(d == nil ? 0:0.07))
+                            .overlay(Rectangle().stroke(.white.opacity(today ? 1:0),lineWidth:1))
+                            .accessibilityLabel(d.map{$0.formatted(date:.complete,time:.omitted)+(today ? ", today":"")} ?? "")
+                            .accessibilityHidden(d == nil)
+                    }
+                }.frame(maxHeight:.infinity)
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+}
+
 struct PhoneDateWidgetView:View {
     @Environment(\.widgetFamily) private var family
     let date:Date
@@ -195,6 +329,8 @@ struct PhoneDateWidgetView:View {
         Group {
             if [.accessoryCircular,.accessoryRectangular,.accessoryInline].contains(family) {
                 RetroAccessoryDate(family:family,date:date)
+            } else if family == .systemMedium || family == .systemLarge {
+                RetroMonthPanel(date:date,large:family == .systemLarge)
             } else {
                 RetroDatePanel(date:date,calendar:true,compact:false)
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
@@ -207,9 +343,9 @@ struct RetroCalendarWidget: Widget {
         StaticConfiguration(kind:"MacintoshRetroCalendar",provider:LauncherProvider()) { entry in
             PhoneDateWidgetView(date:entry.date)
         }
-        .configurationDisplayName("Macintosh Calendar")
-        .description("Системная дата и неделя. Домашний виджет также показывает снимок времени. Без личных событий; нажми для перехода к календарю.")
-        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
+        .configurationDisplayName("Macintosh Calendar / Month")
+        .description("Full month and highlighted current day in medium/large Home Screen sizes, compact date/week accessories on Lock Screen. Clock is a labelled timeline snapshot; no personal events.")
+        .supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
 struct PhonePetWidget:Widget {

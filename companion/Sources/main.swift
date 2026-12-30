@@ -309,6 +309,15 @@ enum SessionPreset:Int,CaseIterable,Identifiable {
     var title:String {switch self{case .shortBreak:return "Перерыв 5 мин";case .focus:return "Фокус 25 мин";case .deepWork:return "Работа 50 мин"}}
 }
 enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other,treat,playWin}
+enum CompanionToastPolicy {
+    // Shared power/network/music already appear on Island; pet-only banner for its own distinct events.
+    static func canShowOnMascot(_ reaction:CompanionReaction?)->Bool {
+        switch reaction{case .timerDone,.playWin,.treat,.trash:return true;default:return false}
+    }
+    static func icon(_ reaction:CompanionReaction?)->String{
+        switch reaction{case .timer,.timerDone:return "timer";case .power:return "bolt";case .network:return "wifi";case .music:return "music.note";case .output:return "speaker.wave.2";case .display:return "display";case .trash:return "trash";case .treat:return "heart";case .playWin:return "star";default:return "sparkle"}
+    }
+}
 enum PixelGame {
     static let glyphs=["■","▲","●","◆"]
     static func sequence(_ count:Int)->[Int] {(0..<max(3,min(5,count))).map{_ in Int.random(in:0..<glyphs.count)}}
@@ -555,13 +564,17 @@ final class CompanionState: ObservableObject {
         let label=nonempty ? "Не пуста":"Пуста"
         if trashMessage != label {trashMessage=label}
     }
+    func dismissEvent(){
+        eventToken+=1;eventText="";eventPulse=false;eventReaction=nil
+    }
     func signal(_ text:String,reaction:CompanionReaction = .other) {
+        if eventText==text && eventReaction==reaction{return}
         eventReaction=reaction
         eventToken += 1;let token=eventToken
         eventText=text
         eventPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         DispatchQueue.main.asyncAfter(deadline:.now()+0.55) { [weak self] in if self?.eventToken==token {self?.eventPulse=false} }
-        DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in if self?.eventToken==token {self?.eventText=""} }
+        DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in if self?.eventToken==token {self?.dismissEvent()} }
     }
     func refreshMedia() {
         guard showMusic,presentationVisible else{return}
@@ -723,6 +736,22 @@ struct BasicPixelMark:View {
         }.accessibilityLabel("Пиксельный значок компьютера")
     }
 }
+struct CompanionNoticeCard:View {
+    let title:String,icon:String
+    let dismiss:()->Void
+    var compact=false
+    var body:some View {
+        HStack(spacing:4){
+            Image(systemName:icon).font(.system(size:compact ? 8:11,weight:.semibold)).accessibilityHidden(true)
+            Text(title).font(.system(size:compact ? 8:10,weight:.semibold,design:.monospaced)).lineLimit(compact ? 1:2).minimumScaleFactor(0.7)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            Button(action:dismiss){Image(systemName:"xmark").font(.system(size:compact ? 8:10,weight:.bold)).frame(width:compact ? 16:20,height:compact ? 16:20)}
+                .buttonStyle(.plain).help("Скрыть событие").accessibilityLabel("Скрыть уведомление")
+        }.padding(compact ? 3:6).foregroundStyle(chalk).background(Color(white:0.13))
+         .overlay(Rectangle().stroke(Color(white:0.55),lineWidth:1))
+         .accessibilityElement(children:.contain).accessibilityLabel("Локальное уведомление питомца")
+    }
+}
 struct CompanionView:View {
     @ObservedObject var state:CompanionState
     @State private var hovered=false
@@ -751,7 +780,13 @@ struct CompanionView:View {
              .animation(reduceMotion ? nil : .spring(response:0.35,dampingFraction:0.72),value:hovered)
              .animation(reduceMotion ? nil : .easeInOut(duration:0.38),value:state.eventPulse)
              .onHover { hovered=$0 }
-            Text(state.eventText.isEmpty ? "Ваш локальный компаньон" : state.eventText).font(.system(size:10,design:.monospaced)).foregroundStyle(ash).id(state.eventText)
+            if state.eventText.isEmpty {
+                Text("Ваш локальный компаньон").font(.system(size:10,design:.monospaced)).foregroundStyle(ash)
+            } else {
+                CompanionNoticeCard(title:state.eventText,icon:CompanionToastPolicy.icon(state.eventReaction),dismiss:state.dismissEvent)
+                    .transition(.opacity)
+                    .animation(reduceMotion ? nil:.easeInOut(duration:0.24),value:state.eventText)
+            }
             Text("\(state.battery.explanation) · \(state.network.label)").font(.system(size:8,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
                 ForEach(ToolTarget.allCases) { target in
@@ -883,6 +918,8 @@ final class MascotMotion:ObservableObject {
     @Published var frame:NSImage?=nil
     @Published var pose="idle"
     @Published var swayAngle:Double=0
+    @Published var noticeText=""
+    @Published var noticeIcon="sparkle"
 }
 struct DesktopMascotView:View {
     let art:NSImage?
@@ -900,6 +937,7 @@ struct DesktopMascotView:View {
     let toggleWorking:()->Void
     let roam:()->Void
     let feed:()->Void
+    let dismissNotice:()->Void
     let openTool:(ToolTarget)->Void
     let availability:[ToolTarget:Bool]
     @State private var hovered=false
@@ -937,6 +975,13 @@ struct DesktopMascotView:View {
                 .onChanged{_ in dragChanged()}.onEnded{_ in dragEnded()}
                 .exclusively(before:TapGesture().onEnded{openControls()})
          )
+         .overlay(alignment:.bottom){
+             if !motion.noticeText.isEmpty {
+                 CompanionNoticeCard(title:motion.noticeText,icon:motion.noticeIcon,dismiss:dismissNotice,compact:true)
+                     .padding(.horizontal,2).transition(.opacity)
+                     .animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:motion.noticeText)
+             }
+         }
          .contextMenu {
              Button("Открыть управление",action:openControls)
              Button("Таймер старт / пауза",action:toggleTimer)
@@ -1047,6 +1092,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.$art.dropFirst().receive(on:RunLoop.main).sink{[weak self] art in self?.updateMascotArt(art)}.store(in:&observations)
         state.$availability.dropFirst().receive(on:RunLoop.main).sink{[weak self] _ in guard let self else{return};self.updateMascotArt(self.state.art)}.store(in:&observations)
         state.$eventReaction.dropFirst().compactMap{$0}.receive(on:RunLoop.main).sink{[weak self] event in self?.react(event)}.store(in:&observations)
+        state.$eventText.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] text in
+            guard let self else{return}
+            if self.presentedPet() && CompanionToastPolicy.canShowOnMascot(self.state.eventReaction) {
+                self.motion.noticeIcon=CompanionToastPolicy.icon(self.state.eventReaction);self.motion.noticeText=text
+            } else {self.motion.noticeText=""}
+        }.store(in:&observations)
         state.$battery.map{($0.percent ?? 100)<=15 && !$0.charging}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$manualSleep.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$focused.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
@@ -1098,6 +1149,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
                                   toggleWorking:{[weak self] in self?.state.toggleWorking()},
                                   roam:{[weak self] in self?.toggleRoam(nil)},
                                   feed:{[weak self] in self?.feedPet(nil)},
+                                  dismissNotice:{[weak self] in self?.state.dismissEvent()},
                                   openTool:{[weak self] target in self?.state.open(target)},availability:state.availability)
         let host=NSHostingController(rootView:view);host.sizingOptions=[]
         mascot.contentViewController=host
@@ -1380,6 +1432,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         if motion.bob {motion.bob=false}
         if motion.reaction != nil {motion.reaction=nil}
         if motion.frame != nil {motion.frame=nil}
+        if !motion.noticeText.isEmpty {motion.noticeText=""}
         if motion.swayAngle != 0 {motion.swayAngle=0}
         setAnimationDiagnostic(false)
     }
@@ -1480,6 +1533,7 @@ func selfTest()->Bool {
     let pet=MascotPlacement.frame(visible:visible)
     let secondary=CGRect(x:1352,y:100,width:1024,height:700)
     guard !state.focusEnabled,!state.trashWatch,!state.manualSleep,
+          CompanionToastPolicy.canShowOnMascot(.timerDone),CompanionToastPolicy.canShowOnMascot(.playWin),!CompanionToastPolicy.canShowOnMascot(.music),!CompanionToastPolicy.canShowOnMascot(.network),
           PixelGame.matches([1,2,3],[1,2]),!PixelGame.matches([1,2,3],[1,3]),!PixelGame.matches([1],[1,2]),
           PetRoamPolicy.offset(elapsed:0,distance:120)==0,PetRoamPolicy.offset(elapsed:3,distance:120)==120,PetRoamPolicy.offset(elapsed:6,distance:120)==0,
           PetRoamPolicy.distance(origin:pet,visible:visible)>0,
@@ -1520,6 +1574,9 @@ func selfTest()->Bool {
     pattern.forEach{state.guess($0)}
     guard state.gameLevel==4,state.eventReaction == .playWin else{return false}
     state.resetGame();guard state.gamePattern.isEmpty,state.gameLevel==3 else{return false}
+    state.signal("Synthetic",reaction:.timerDone);state.signal("Synthetic",reaction:.timerDone)
+    guard state.eventText=="Synthetic" else{return false}
+    state.dismissEvent();guard state.eventText.isEmpty,state.eventReaction==nil,!state.eventPulse else{return false}
     state.toggleTraining()
     guard state.trainingActive else{return false}
     state.toggleTraining()
@@ -1551,7 +1608,7 @@ func selfTest()->Bool {
     guard last.desktopMascot else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, bounded roaming geometry, memory-game sequence and win/reset, local notice source filter and dismiss, optional floating control-window preference persistence, safe workspace route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--preview-test") {
@@ -1580,11 +1637,19 @@ if CommandLine.arguments.contains("--preview-test") {
     preview.toggleTimer();guard preview.pausedSeconds != nil,layout() else{exit(1)}
     preview.resetTimer();preview.selectPreset(.shortBreak);preview.toggleTimer()
     guard preview.breakActive,layout() else{exit(1)}
-    preview.resetTimer();preview.beginGame();guard preview.gameShowing,layout() else{exit(1)}
+    preview.resetTimer();preview.signal("Синтетическое уведомление",reaction:.timerDone);guard layout() else{exit(1)}
+    preview.dismissEvent();guard preview.eventText.isEmpty,layout() else{exit(1)}
+    preview.beginGame();guard preview.gameShowing,layout() else{exit(1)}
     let sample=preview.gamePattern;preview.beginGuess();guard !preview.gameShowing,layout() else{exit(1)}
     sample.forEach{preview.guess($0)};guard preview.gameLevel==4,layout() else{exit(1)}
     panel.close()
-    print("PASS: actual SwiftUI dashboard hosted and rendered in hidden 326×535 NSWindow; idle/focus/pause/break and pixel memory game display/guess/success; no visible window, stored preferences or external action.")
+    let motion=MascotMotion();motion.noticeText="Таймер завершён";motion.noticeIcon="timer"
+    let petHost=NSHostingController(rootView:DesktopMascotView(art:nil,motion:motion,openControls:{},hideMascot:{},quit:{},lookChanged:{_ in},dragChanged:{},dragEnded:{},resetPosition:{},toggleTimer:{},toggleSleep:{},toggleTraining:{},toggleWorking:{},roam:{},feed:{},dismissNotice:{},openTool:{_ in},availability:[:]));petHost.sizingOptions=[]
+    let petPanel=NSWindow(contentRect:NSRect(x:0,y:0,width:112,height:122),styleMask:[.borderless],backing:.buffered,defer:false)
+    petPanel.isReleasedWhenClosed=false;petPanel.contentViewController=petHost;petPanel.setContentSize(NSSize(width:112,height:122));petHost.view.layoutSubtreeIfNeeded()
+    guard let rep=petHost.view.bitmapImageRepForCachingDisplay(in:petHost.view.bounds),!petPanel.isVisible else{exit(1)}
+    petHost.view.cacheDisplay(in:petHost.view.bounds,to:rep);petPanel.close()
+    print("PASS: actual hidden 326×535 dashboard and 112×122 mascot local notification renders; dismissal, timer/game states, no visible window, stored preferences or external action.")
     exit(0)
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}

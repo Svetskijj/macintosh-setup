@@ -78,7 +78,7 @@ import ActivityKit
             .sheet(isPresented:$cameraVisible){StillCameraView()}
             .sheet(isPresented:$videoVisible){VideoCameraView()}
             .sheet(isPresented:$photosVisible){SelectedPhotosView()}
-            .sheet(isPresented:$settingsVisible){CompanionSettingsView()}
+            .sheet(isPresented:$settingsVisible){CompanionSettingsView(model:model)}
             .sheet(isPresented:$toolboxVisible) {
                 NavigationStack {
                     EmbeddedToolboxView()

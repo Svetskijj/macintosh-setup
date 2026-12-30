@@ -30,7 +30,7 @@ import SwiftUI
             .sheet(isPresented:$playgroundVisible){
                 HappyMacPlayground { mood in PlaygroundSprite(mood:mood) }
             }
-            .sheet(isPresented:$settingsVisible){CompanionSettingsView()}
+            .sheet(isPresented:$settingsVisible){CompanionSettingsView(model:model)}
             .onOpenURL { url in
                 switch MobileRoute.parse(url,expectedScheme:"macintoshwatch") {
                 case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()

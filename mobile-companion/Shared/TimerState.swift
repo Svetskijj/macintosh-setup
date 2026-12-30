@@ -67,3 +67,27 @@ enum MobileRoute:String {
         return Self(rawValue:host)
     }
 }
+
+
+// Local timer alerts are derived only from actual session state. Not a clock alarm,
+// health notification or push. No scheduling at or after the real deadline.
+struct TimerAlertTicket:Equatable,Hashable,Sendable {
+    let sessionID:UUID
+    let end:Date
+}
+enum TimerAlertPlan:Equatable,Sendable {
+    case cancel
+    case preserveCompletion
+    case schedule(TimerAlertTicket)
+    static func make(session:Session,enabled:Bool,now:Date)->Self {
+        guard enabled,session.isValid else{return .cancel}
+        if session.phase == .running {
+            guard let end=session.end,session.seconds(at:now)>0,end>now else{return .preserveCompletion}
+            return .schedule(TimerAlertTicket(sessionID:session.id,end:end))
+        }
+        // A genuine natural completion must not retract a pending/delivering
+        // system notification right at zero. Explicit reset/pause/disable cancels.
+        if session.phase == .finished{return .preserveCompletion}
+        return .cancel
+    }
+}

@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.14 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.15 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -104,4 +104,8 @@ Original public pixel-icon pack happy-mac-companion glyph, 32x32, generated to o
 
 Dedicated neutral pixel Date, Timer, Tools and Happy Mac accessory widgets, including supported Watch families. Date uses calendar-day boundaries; launchers open their own app controls; no fake countdown or battery. The existing actual Timer Live Activity is unchanged. Widget placement is user-controlled and not automatically modified.
 
-Verification: both generic simulator SDKs and synthetic timer, pose, route, calendar midnight and DST checks passed. Physical signed iPhone 0.14 installed and independently verified; Watch retains last verified 0.11. The widget gallery names are Macintosh Timer, Macintosh Calendar, Macintosh Tools, and Happy Mac. The user adds supported widgets or complications via native customization; no actual placement was verified.
+### 0.15 Month and opt-in timer alerts
+
+Macintosh Calendar / Month adds medium and large full month grid and original pixel clock snapshot; the current day is highlighted. Lock Screen date accessory remains compact. Own optional Timer Alerts default OFF, native local notification permission requested only on explicit enable; one real started deadline, pause/reset cancels its own request, no other app notifications, push or data. No live alert was triggered during verification.
+
+Verification: exact merged generic iOS/watchOS SDK builds and synthetic month/timer/accessory/alert scheduling tests passed. Official signed iPhone 0.15 installed and independently verified; Watch disconnected, retains 0.11. No real notification or permission was triggered; native user-controlled widget placement remains unverified.
