@@ -7,24 +7,34 @@ import SwiftUI
     @State private var showModules=false
     @AppStorage("mobileContrast") private var highContrast=false
     @AppStorage("home-modules-visible-v1") private var homeModules=true
+    @AppStorage(AssistantPreferences.visibilityKey) private var assistantVisibility="automatic"
+    @AppStorage(AssistantPreferences.nameKey) private var assistantName=""
+    private var showAssistant:Bool {
+        // AppStorage visibility changes redraw the home; migration checks only
+        // the app's own existing keys, never exposes or modifies their values.
+        AssistantPreferences.visible(assistantVisibility,
+            legacyRoute:UserDefaults.standard.string(forKey:AssistantPreferences.routeKey) ?? "",
+            hasDraft:!(UserDefaults.standard.string(forKey:AssistantPreferences.draftKey) ?? "").isEmpty)
+    }
     var body: some Scene {
         WindowGroup {
             ScrollView {
                 VStack(spacing:8) {
                     MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                         openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                    Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2).frame(minHeight:44)}
                     if homeModules {
-                    Button{showModules.toggle()}label:{HStack{Text("Модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}}.font(.caption)
+                    Button{showModules.toggle()}label:{HStack{Text("Все модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}.frame(minHeight:44)}.font(.caption)
+                        .accessibilityValue(showModules ? "Развёрнуто":"Свёрнуто")
                     if showModules {
                         VStack(spacing:4){
                         Button {openModule(.toolbox)} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
                         Button {openModule(.calendar)} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
                         Button {openModule(.reminders)} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
-                        Button {openModule(.bro)} label:{Label("Бро",systemImage:"bubble.left.and.bubble.right").font(.caption2)}
+                        if showAssistant {Button {openModule(.bro)} label:{Label(AssistantPreferences.displayName(assistantName),systemImage:"bubble.left.and.bubble.right").font(.caption2)}}
                         }
                     }
                     }
-                    Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
                 }
             }.preferredColorScheme(.dark)
             .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
@@ -39,7 +49,8 @@ import SwiftUI
             .sheet(item:$activeModule){request in moduleSheet(request.route).id(request.id)}
         }
     }
-    @MainActor private func openModule(_ route:MobileRoute){
+    @MainActor private func openModule(_ requested:MobileRoute){
+        let route=AssistantPreferences.destination(requested,visible:showAssistant)
         guard route.supported(on:.watch) else{return}
         if route == .timer{model.refresh()}
         activeModule=ModuleLaunchRequest(route:route)

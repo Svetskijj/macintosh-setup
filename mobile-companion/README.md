@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.19 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.20 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -133,3 +133,7 @@ Expanded own Settings: searchable app-only palette/accessibility/pet/clock/navig
 ### 0.19 Virtual pet care and scenarios
 
 Eight local care actions, seven presets (Morning, Work, Focus, Break, Sport, Rest, Evening), and up to twenty custom scenarios of one to six explicit steps. The virtual care animations adapt the existing local art or generic fallback, not newly authored approved poses. Running a scenario only selects it; each step requires Execute. Safe own-module navigation or timer preset selection only at final step; active/paused timer never replaced; actual start remains in timer UI. Confirmed one-scenario deletion, no background, arbitrary URL/command, health activity, cross-device sync or automatic system actions. Synthetic tests and exact generic both SDK builds passed; physical iPhone 0.19 independently confirmed installed, Watch 0.11 last verified. No actual user scenario/prefs accessed and no physical UI tested.
+
+### 0.20 Optional Assistant and simplified Home
+
+Optional generic Assistant, hidden on untouched installs, blank local display name/URL/draft. Existing valid strict route and local draft preserved; explicit profile name/visibility and approved official ChatGPT, Gemini or Copilot HTTPS root or strict legacy ChatGPT /dots link. No arbitrary host or URL, automatic opening, login, reading or sending. iPhone explicit local-only copy/user opens service and sends independently. Watch follows OS availability. Hidden module redirects stale shortcuts to Settings; static gallery retains generic non-personal tile. Simpler Home with Pet/Games prominent, labelled Clock/Timer and immediately visible Settings, secondary collapsed modules/shortcuts, optional inline Try/Skip persists dismissal, 44pt primary targets and single-column accessibility layout. Both generic SDKs and regression tests passed; actual signed iPhone0.20 installed independently verified, Watch last verified0.11. No actual user config/link/draft accessed, no runtime/UI placement or human study tested.

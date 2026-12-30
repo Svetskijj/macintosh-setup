@@ -19,3 +19,14 @@ enum BroDraft {
     static let maxCharacters=20_000
     static func valid(_ text:String)->Bool {text.count<=maxCharacters}
 }
+
+enum AssistantProfile {
+    static let defaultName="Ассистент"
+    static func validatedName(_ text:String)->String? {
+        let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty,value.count<=32,!value.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) else{return nil}
+        return value
+    }
+    static func visibleName(_ text:String)->String {validatedName(text) ?? defaultName}
+    static func validConfiguration(name:String,route:String)->Bool {validatedName(name) != nil && (route.isEmpty || BroRoute.validated(route) != nil)}
+}

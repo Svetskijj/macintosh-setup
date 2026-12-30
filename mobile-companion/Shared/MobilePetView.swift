@@ -148,7 +148,7 @@ struct MobilePetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Питомец · "+pose.label)
-        .accessibilityHint(tapShowsMode ? "Открыть выбор режима":"Открыть игры с питомцем")
+        .accessibilityHint(tapShowsMode ? "Открыть выбор режима":"Открыть уход, игры и сценарии питомца")
         .onAppear {visible=true}
         .onDisappear {visible=false;frame=0}
         .task(id:AnimationKey(pose:pose.rawValue,enabled:animate)) {
@@ -193,19 +193,18 @@ struct PetFirstHero<Artwork:View>:View {
             artwork()
             Text(poseLabel).font(.system(.caption,design:.monospaced).weight(.medium))
                 .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-            HStack(spacing:6) {
-                Button(action:openGames) {
-                    Label("Игры",systemImage:"gamecontroller")
-                        .font(.system(.caption,design:.monospaced).weight(.semibold))
-                        .frame(maxWidth:.infinity,minHeight:38)
-                }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                Button(action:openMode) {
-                    Label("Режим",systemImage:"sparkles")
-                        .font(.system(.caption,design:.monospaced))
-                        .frame(maxWidth:.infinity,minHeight:38)
-                }.buttonStyle(.bordered)
-                    .accessibilityLabel("Режим питомца: "+modeLabel)
-            }
+            Button(action:openGames) {
+                Label("Питомец и игры",systemImage:"gamecontroller")
+                    .font(.system(.caption,design:.monospaced).weight(.semibold))
+                    .frame(maxWidth:.infinity,minHeight:44)
+            }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+             .accessibilityHint("Уход, игры и свои сценарии")
+            Button(action:openMode) {
+                HStack(spacing:4){Text("Режим: "+modeLabel).lineLimit(2);Image(systemName:"chevron.down")}
+                    .font(.caption2).frame(maxWidth:.infinity,minHeight:44)
+            }.buttonStyle(.plain)
+             .accessibilityLabel("Режим питомца: "+modeLabel)
+             .accessibilityHint("Выбрать другой режим")
         }.frame(maxWidth:.infinity)
     }
 }
@@ -222,6 +221,7 @@ struct MobilePetScreen: View {
     @AppStorage("pet-default-mode-v1") private var defaultModeRaw="automatic"
     @AppStorage("pet-tap-action-v1") private var tapRaw="games"
     @AppStorage("home-clock-visible-v1") private var homeClock=true
+    @AppStorage("macintosh-welcome-dismissed-v1") private var welcomeDismissed=false
     private var defaultMode:MobilePetMode{MacintoshPreferenceSnapshot.mode(defaultModeRaw)}
     private var tapShowsMode:Bool{MacintoshPreferenceSnapshot.tap(tapRaw)=="mode"}
     @Environment(\.scenePhase) private var phase
@@ -239,11 +239,23 @@ struct MobilePetScreen: View {
             if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
             if homeClock {
                 Button(action:openClock) {
-                    GraphiteLiveClock(compact:true,showSettings:false)
-                }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
+                    VStack(spacing:3) {
+                        HStack(spacing:6) {
+                            Label("Часы",systemImage:"clock").font(.caption.weight(.semibold))
+                            Spacer(minLength:2)
+                            Image(systemName:"chevron.right").font(.caption2)
+                        }
+                        GraphiteLiveClock(compact:true,showSettings:false)
+                    }.frame(minHeight:44)
+                }.buttonStyle(.plain).accessibilityHint("Открыть часы")
             }
             Button(action:openTimer) {timerSummary}
                 .buttonStyle(.plain).accessibilityHint("Открыть управление таймером")
+            if !welcomeDismissed {
+                MacintoshWelcomeCard(openPet:{
+                    welcomeDismissed=true;openGames()
+                },skip:{welcomeDismissed=true})
+            }
         }
         .confirmationDialog("Режим питомца",isPresented:$petMenu,titleVisibility:.visible) {
             ForEach(MobilePetMode.allCases) { choice in
@@ -291,8 +303,28 @@ struct MobilePetScreen: View {
                 Text("Открыть").font(.caption2).foregroundStyle(.secondary)
             }
             Image(systemName:"chevron.right").font(.caption2)
-        }.padding(7).frame(minHeight:38)
+        }.padding(7).frame(minHeight:44)
             .overlay(Rectangle().stroke(.foreground.opacity(0.28),lineWidth:1))
             .accessibilityElement(children:.combine)
+    }
+}
+
+
+// Optional inline introduction: no modal, permission request, account setup,
+// auto navigation, or changes to pet/timer preferences.
+struct MacintoshWelcomeCard:View {
+    let openPet:()->Void
+    let skip:()->Void
+    var body:some View {
+        VStack(alignment:.leading,spacing:5){
+            Label("Начало",systemImage:"hand.wave").font(.caption.weight(.semibold))
+            Text("Питомец — для игр и сценариев. Часы и таймер работают отдельно.").font(.caption2)
+            Button("Попробовать питомца",action:openPet)
+                .font(.caption2.weight(.semibold)).buttonStyle(.bordered).frame(maxWidth:.infinity,minHeight:44)
+                .accessibilityHint("Закрыть подсказку и открыть питомца")
+            Button("Пропустить",action:skip).font(.caption2).buttonStyle(.plain)
+                .frame(maxWidth:.infinity,minHeight:44).accessibilityHint("Закрыть только эту подсказку")
+        }.padding(7).overlay(Rectangle().stroke(.foreground.opacity(0.3),lineWidth:1))
+         .accessibilityElement(children:.contain)
     }
 }

@@ -225,13 +225,13 @@ enum MacintoshModule: String,AppEnum {
     #if os(iOS)
     static var caseDisplayRepresentations:[MacintoshModule:DisplayRepresentation]=[
         .timer:"Таймер",.toolbox:"Инструменты",.calendar:"Календарь",
-        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Бро",
+        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Ассистент",
         .camera:"Камера",.video:"Видео",.photos:"Фото",.notes:"Блокнот",.keyboard:"Клавиатура"
     ]
     #else
     static var caseDisplayRepresentations:[MacintoshModule:DisplayRepresentation]=[
         .timer:"Таймер",.toolbox:"Инструменты",.calendar:"Календарь",
-        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Бро"
+        .pet:"Happy Mac",.clock:"Часы",.settings:"Настройки",.reminders:"Напоминания",.bro:"Ассистент"
     ]
     #endif
     var route:MobileRoute?{MobileRoute(rawValue:rawValue)}

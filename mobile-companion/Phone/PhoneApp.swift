@@ -8,8 +8,19 @@ import AppIntents
     @State private var activityUnavailable = false
     @StateObject private var moduleRouter=ModuleLaunchRouter.shared
     @State private var activeModule:ModuleLaunchRequest?
+    @State private var showModuleList=false
+    @State private var showShortcutGuide=false
     @AppStorage("mobileContrast") private var highContrast=false
     @AppStorage("home-modules-visible-v1") private var homeModules=true
+    @AppStorage(AssistantPreferences.visibilityKey) private var assistantVisibility="automatic"
+    @AppStorage(AssistantPreferences.nameKey) private var assistantName=""
+    private var showAssistant:Bool {
+        // AppStorage visibility changes redraw the home; migration checks only
+        // the app's own existing keys, never exposes or modifies their values.
+        AssistantPreferences.visible(assistantVisibility,
+            legacyRoute:UserDefaults.standard.string(forKey:AssistantPreferences.routeKey) ?? "",
+            hasDraft:!(UserDefaults.standard.string(forKey:AssistantPreferences.draftKey) ?? "").isEmpty)
+    }
     @AppStorage("home-shortcuts-visible-v1") private var homeShortcuts=true
     private struct SyncKey: Hashable { let state: Session; let active: Bool }
     var body: some Scene {
@@ -18,9 +29,15 @@ import AppIntents
               VStack(spacing: 14) {
                 MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                     openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                moduleButton("Настройки","gearshape",.settings)
                 if homeModules {
-                HStack{Text("МОДУЛИ").font(.custom("GraphitePixelDisplay-Regular",size:15,relativeTo:.headline));Spacer(minLength:0)}
-                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
+                Button{showModuleList.toggle()}label:{
+                    HStack{Label("Все модули",systemImage:"square.grid.2x2");Spacer();Image(systemName:showModuleList ? "chevron.up":"chevron.down")}
+                        .font(.caption.weight(.semibold)).frame(maxWidth:.infinity,minHeight:44)
+                }.buttonStyle(.bordered)
+                 .accessibilityValue(showModuleList ? "Развёрнуто":"Свёрнуто")
+                if showModuleList {
+                AccessibleModuleGrid {
                     moduleButton("Календарь","calendar",.calendar)
                     moduleButton("Напоминания","checklist",.reminders)
                     moduleButton("Камера","camera",.camera)
@@ -29,13 +46,19 @@ import AppIntents
                     moduleButton("Блокнот","note.text",.notes)
                     moduleButton("Инструменты","wrench.and.screwdriver",.toolbox)
                     moduleButton("Клавиатура","keyboard",.keyboard)
-                    moduleButton("Бро","bubble.left.and.bubble.right",.bro)
+                    if showAssistant {moduleButton(AssistantPreferences.displayName(assistantName),"bubble.left.and.bubble.right",.bro)}
                 }
                 }
-                moduleButton("Настройки","gearshape",.settings)
+                }
                 if homeShortcuts {
-                    ShortcutsLink()
-                    Text("Отдельные значки: Команды → открыть модуль Macintosh → добавить на экран Домой.").font(.caption2).foregroundStyle(.secondary)
+                    Button{showShortcutGuide.toggle()}label:{
+                        HStack{Label("Ярлыки на экране Домой",systemImage:"square.on.square");Spacer();Image(systemName:showShortcutGuide ? "chevron.up":"chevron.down")}
+                            .font(.caption.weight(.semibold)).frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(.bordered).accessibilityValue(showShortcutGuide ? "Развёрнуто":"Свёрнуто")
+                    if showShortcutGuide {
+                        ShortcutsLink()
+                        Text("Команды → открыть модуль Macintosh → добавить на экран Домой.").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
               }.padding(20)
             }
@@ -67,11 +90,12 @@ import AppIntents
         Button{openModule(route)}label:{
             Label(title,systemImage:symbol)
                 .font(.system(.caption,design:.monospaced))
-                .lineLimit(1).minimumScaleFactor(0.65)
+                .lineLimit(2)
                 .frame(maxWidth:.infinity,minHeight:44)
         }.buttonStyle(.bordered).tint(.white)
     }
-    @MainActor private func openModule(_ route:MobileRoute){
+    @MainActor private func openModule(_ requested:MobileRoute){
+        let route=AssistantPreferences.destination(requested,visible:showAssistant)
         guard route.supported(on:.phone) else{return}
         if route == .timer {model.refresh()}
         activeModule=ModuleLaunchRequest(route:route)
@@ -149,5 +173,15 @@ import AppIntents
                 // Timer functionality does not depend on ActivityKit availability.
             }
         }
+    }
+}
+
+
+// Keep the same destinations while adapting to larger text sizes.
+private struct AccessibleModuleGrid<Content:View>:View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder let content:()->Content
+    var body:some View {
+        LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:size.isAccessibilitySize ? 1:2),spacing:7,content:content)
     }
 }

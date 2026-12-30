@@ -127,7 +127,7 @@ enum MacintoshSettingsSection:String,CaseIterable,Identifiable {
         case .appearance:"фон контраст чёрный графит интерфейс тема"
         case .pet:"режим happy mac анимация движение сон отдых работа игры касание заряд батарея сеть"
         case .clock:"время часы 12 24 секунды формат дата"
-        case .modules:"ярлыки команды shortcuts главный экран виджеты модули"
+        case .modules:"ярлыки команды shortcuts главный экран виджеты модули ассистент ссылка"
         case .alerts:"таймер уведомления разрешения звук apple"
         case .privacy:"данные локально конфиденциальность импорт экспорт json копия сброс записи"
         case .diagnostics:"версия accessibility доступность уменьшение движения системные настройки"
@@ -297,6 +297,7 @@ struct CompanionSettingsView: View {
             hint("Секунды только в открытых полноразмерных часах. Виджеты и системные часы Apple используют собственный системный формат.")
         case .modules:
             Toggle("Модули на главной",isOn:$homeModules)
+            AssistantSettingsPanel()
             #if os(iOS)
             Toggle("Ссылка Команды",isOn:$homeShortcuts)
             ShortcutsLink()
@@ -325,7 +326,7 @@ struct CompanionSettingsView: View {
             hint("Разрешения и вид уведомлений меняются в штатных Настройках Apple Watch.")
             #endif
         case .privacy:
-            hint("Предпочтения хранятся локально на этом устройстве. Настройки не читают данные других приложений. Календарь, Фото, камера и Бро работают только в своих разделах после отдельного действия.")
+            hint("Предпочтения хранятся локально на этом устройстве. Настройки не читают данные других приложений. Календарь, Фото, камера и Ассистент работают только в своих разделах после отдельного действия.")
             #if os(iOS)
             Button{
                 document=MacintoshPreferenceDocument(MacintoshPreferenceSnapshot.from(.standard))
@@ -339,7 +340,7 @@ struct CompanionSettingsView: View {
             hint("Экспорт и импорт файлов доступны в приложении iPhone. Настройки двух устройств независимы.")
             #endif
             Button(role:.destructive){confirmReset=true}label:{Label("Сброс оформления",systemImage:"arrow.counterclockwise")}.buttonStyle(.bordered)
-            hint("Не удаляет блокнот, Бро, рекорды, свои сценарии, календарь и сессию таймера.")
+            hint("Не удаляет блокнот, Ассистент, рекорды, свои сценарии, календарь и сессию таймера.")
         case .diagnostics:
             let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
             let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"

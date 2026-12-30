@@ -3,7 +3,7 @@
 1. Открой Команды → + → найди действие «Открыть модуль Macintosh», выбери нужный модуль. Если действие ещё не появилось, используй действие URL, введи точный адрес из таблицы, затем «Открыть URL».
 2. Открой сведения команды → На экран «Домой» → имя → выбрать файл/фото с соответствующим PNG.
 3. Не удаляй основное Macintosh приложение. Каждый значок использует один и тот же установленный app, не расходует новый слот подписи и не заменяет системную иконку.
-4. Выбирай только установленные собственные модули. Камера/Фото/Бро при открытии ничего автоматически не снимают и не отправляют.
+4. Выбирай только установленные собственные модули. Камера/Фото/Ассистент при открытии ничего автоматически не снимают и не отправляют.
 
 Календарь | macintoshcompanion://calendar | calendar.png
 Камера | macintoshcompanion://camera | camera.png
@@ -14,7 +14,7 @@
 Часы | macintoshcompanion://clock | clock.png
 Напоминания | macintoshcompanion://reminders | reminders.png
 Happy Mac | macintoshcompanion://pet | happy-mac-companion.png
-Бро | macintoshcompanion://bro | chatgpt-bro.png
+Ассистент | macintoshcompanion://bro | chatgpt-bro.png
 Видео | macintoshcompanion://video | tv.png
 Клавиатура | macintoshcompanion://keyboard | keyboard.png
 Таймер | macintoshcompanion://timer | clock.png
