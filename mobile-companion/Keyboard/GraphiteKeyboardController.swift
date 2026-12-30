@@ -16,7 +16,7 @@ final class GraphiteKeyboardController:UIInputViewController {
         }
         view.backgroundColor=UIColor(white:0.09,alpha:1)
         grid.axis = .vertical
-        grid.distribution = .fillEqually
+        grid.distribution = .fill
         grid.spacing=5
         grid.translatesAutoresizingMaskIntoConstraints=false
         view.addSubview(grid)
@@ -26,17 +26,21 @@ final class GraphiteKeyboardController:UIInputViewController {
             grid.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:4),
             grid.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-4)
         ])
-        height=view.heightAnchor.constraint(equalToConstant:222)
+        height=view.heightAnchor.constraint(equalToConstant:258)
         height?.priority = .defaultHigh
         height?.isActive=true
         rebuild()
     }
     private func rebuild(){
         for old in grid.arrangedSubviews {grid.removeArrangedSubview(old);old.removeFromSuperview()}
-        for keys in layout.rows {
+        let all=[layout.tabs]+layout.rows
+        for (rowIndex,keys) in all.enumerated() {
             let row=UIStackView()
             row.axis = .horizontal;row.distribution = .fill
-            row.spacing=3
+            row.spacing=4
+            if rowIndex==0 {row.heightAnchor.constraint(equalToConstant:34).isActive=true}
+            else if let previous=grid.arrangedSubviews.dropFirst().first{row.heightAnchor.constraint(equalTo:previous.heightAnchor).isActive=true}
+            if rowIndex==2 && layout.mode == .letters && layout.language == .en {row.isLayoutMarginsRelativeArrangement=true;row.layoutMargins=UIEdgeInsets(top:0,left:13,bottom:0,right:13)}
             for key in keys {
                 let b=UIButton(type:.system)
                 b.setTitle(layout.title(key),for:.normal)
@@ -45,11 +49,11 @@ final class GraphiteKeyboardController:UIInputViewController {
                 b.titleLabel?.adjustsFontSizeToFitWidth=true
                 b.titleLabel?.minimumScaleFactor=0.55
                 b.contentEdgeInsets=UIEdgeInsets(top:3,left:1,bottom:3,right:1)
-                b.backgroundColor=UIColor(white:key.isCharacter ? 0.22:0.14,alpha:1)
-                if key == .shift && layout.shift != .off {b.backgroundColor=UIColor(white:0.43,alpha:1)}
+                b.backgroundColor=UIColor(white:key.isCharacter ? 0.23:0.10,alpha:1)
+                if layout.active(key) {b.backgroundColor=UIColor(white:0.90,alpha:1);b.setTitleColor(.black,for:.normal);b.accessibilityTraits.insert(.selected)}
                 b.layer.cornerRadius=4
                 b.layer.borderWidth=1
-                b.layer.borderColor=UIColor(white:0.40,alpha:1).cgColor
+                b.layer.borderColor=UIColor(white:0.62,alpha:1).cgColor
                 b.accessibilityLabel=layout.label(key)
                 b.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
                 b.setContentHuggingPriority(.defaultLow,for:.horizontal)
@@ -59,19 +63,20 @@ final class GraphiteKeyboardController:UIInputViewController {
             if let first=row.arrangedSubviews.first {
                 for (idx,item) in row.arrangedSubviews.enumerated() where idx>0 {
                     let key=keys[idx]
-                    item.widthAnchor.constraint(equalTo:first.widthAnchor,multiplier:key == .space ? 2.7:1).isActive=true
+                    item.widthAnchor.constraint(equalTo:first.widthAnchor,multiplier:rowIndex==0 ? 1:layout.weight(key)/layout.weight(keys[0])).isActive=true
                 }
             }
             grid.addArrangedSubview(row)
         }
     }
     private func press(_ key:GKKey){
+        let old=layout
         switch layout.press(key) {
         case .insert(let text):textDocumentProxy.insertText(text)
         case .delete:textDocumentProxy.deleteBackward()
         case .nextKeyboard:advanceToNextInputMode()
         case .none:break
         }
-        rebuild()
+        if layout != old {rebuild()}
     }
 }

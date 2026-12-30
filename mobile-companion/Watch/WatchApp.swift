@@ -8,6 +8,7 @@ import SwiftUI
     @State private var playgroundVisible=false
     @State private var calendarVisible=false
     @State private var remindersVisible=false
+    @State private var broVisible=false
     @AppStorage("mobileContrast") private var highContrast=false
     var body: some Scene {
         WindowGroup {
@@ -19,9 +20,11 @@ import SwiftUI
                 Button {settingsVisible=true} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
                 Button {playgroundVisible=true} label:{Label("Игры",systemImage:"gamecontroller").font(.caption2)}
                 Button {calendarVisible=true} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
+                Button {broVisible=true} label:{Label("Bro",systemImage:"bubble.left.and.bubble.right").font(.caption2)}
                 Button {remindersVisible=true} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
             }
             .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))
+            .sheet(isPresented:$broVisible){BroMobileView()}
             .sheet(isPresented:$calendarVisible){GraphiteCalendarView(demo:false)}
             .sheet(isPresented:$remindersVisible){GraphiteRemindersView(demo:false)}
             .sheet(isPresented:$playgroundVisible){

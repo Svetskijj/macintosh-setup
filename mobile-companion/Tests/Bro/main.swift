@@ -1,0 +1,10 @@
+import Foundation
+precondition(BroRoute.validated("https://chatgpt.com/dots?id=example~test&message_id=sample_123") != nil)
+precondition(BroRoute.validated("https://chatgpt.com.example.org/dots?id=x&message_id=y") == nil)
+precondition(BroRoute.validated("http://chatgpt.com/dots?id=x&message_id=y") == nil)
+precondition(BroRoute.validated("https://chatgpt.com/dots?id=x&message_id=y&extra=z") == nil)
+precondition(BroRoute.validated("https://chatgpt.com/dots?id=x&message_id=y%2Fz") == nil)
+precondition(BroRoute.validated("https://chatgpt.com/dots?id=x&message_id=y#x") == nil)
+precondition(BroDraft.valid(String(repeating:"x",count:20000)))
+precondition(!BroDraft.valid(String(repeating:"x",count:20001)))
+print("PASS: synthetic exact host/path/query allowlist and draft cap, no actual URL or messages.")

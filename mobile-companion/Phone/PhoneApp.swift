@@ -14,6 +14,7 @@ import ActivityKit
     @State private var playgroundVisible=false
     @State private var calendarVisible=false
     @State private var remindersVisible=false
+    @State private var broVisible=false
     @State private var keyboardVisible=false
     @AppStorage("mobileContrast") private var highContrast=false
     private struct SyncKey: Hashable { let state: Session; let active: Bool }
@@ -44,6 +45,7 @@ import ActivityKit
                     Button {remindersVisible=true} label:{Label("Напоминания",systemImage:"checklist").frame(maxWidth:.infinity,minHeight:44)}
                 }.buttonStyle(.bordered)
                 Button {keyboardVisible=true} label:{Label("Keyboard",systemImage:"keyboard").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.bordered)
+                Button {broVisible=true} label:{Label("Bro",systemImage:"bubble.left.and.bubble.right").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.bordered)
                 if activityUnavailable || !ActivityAuthorizationInfo().areActivitiesEnabled {
                     Text("Таймер работает. Live Activity недоступна на этом устройстве или отключена.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -62,6 +64,7 @@ import ActivityKit
                 }
             }
             .sheet(isPresented:$keyboardVisible){KeyboardGuideView()}
+            .sheet(isPresented:$broVisible){BroMobileView()}
             .sheet(isPresented:$calendarVisible){GraphiteCalendarView(demo:false)}
             .sheet(isPresented:$remindersVisible){GraphiteRemindersView(demo:false)}
             .sheet(isPresented:$playgroundVisible){

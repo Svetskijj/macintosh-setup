@@ -10,15 +10,16 @@ struct KeyboardGuideView:View {
             ScrollView {
                 VStack(alignment:.leading,spacing:9) {
                     Text("MACINTOSH / КЛАВИАТУРА").font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
-                    ForEach(Array(layout.rows.enumerated()),id:\.offset) { _,row in
+                    ForEach(Array(([layout.tabs]+layout.rows).enumerated()),id:\.offset) { _,row in
                         HStack(spacing:3) {
                             ForEach(Array(row.enumerated()),id:\.offset) { _,key in
                                 Button {
-                                    if key == .shift || key == .language || key == .numberMode || key == .symbolPage {_=layout.press(key)}
+                                    if key == .shift || key == .language || key == .numberMode || key == .symbolPage || key == .selectRU || key == .selectEN || key == .selectNumbers || key == .selectSymbols {_=layout.press(key)}
                                 } label:{
                                     Text(layout.title(key)).font(key.isCharacter && UIFont(name:"GraphitePixelDisplay-Regular",size:14) != nil ? .custom("GraphitePixelDisplay-Regular",size:14,relativeTo:.caption) : .system(size:key.isCharacter ? 14:10,weight:.semibold,design:.monospaced))
                                         .lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth:.infinity,minHeight:34)
-                                        .background(.white.opacity(key.isCharacter ? 0.19:0.1),in:RoundedRectangle(cornerRadius:4))
+                                        .foregroundStyle(layout.active(key) ? .black:.white)
+                                        .background(.white.opacity(layout.active(key) ? 0.92:key.isCharacter ? 0.23:0.1),in:RoundedRectangle(cornerRadius:4))
                                 }.buttonStyle(.plain).accessibilityLabel(layout.label(key))
                             }
                         }

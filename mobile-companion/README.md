@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.11 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.12 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -32,7 +32,7 @@
 - `plutil -lint` для project.pbxproj и четырёх Info.plist.
 - `swiftc -frontend -parse` для всех Swift файлов.
 - `swiftc Shared/TimerState.swift Shared/PetPose.swift Tests/main.swift -o /tmp/macintosh-timer-test && /tmp/macintosh-timer-test` — тринадцать проверок ядра и семь проверок состояний питомца: только два режима, начальное состояние, пресет, ход таймера, сдвиг времени, пауза, сериализация, продолжение, завершение и сброс/новая сессия.
-- Xcode 27.3 (27C47), SDK iOS Simulator 27.3 и watchOS Simulator 27.3: обе схемы собраны с EXIT 0 / BUILD SUCCEEDED, без подписи, физических устройств и запуска симуляторов. Проверены встроенные расширения WidgetKit, идентификаторы/версия продукта, флаги NSSupportsLiveActivities и WKWatchOnly. iPhone и Watch simulator .app и .appex — arm64. Локальная 0.5 собрана с разрешённым атласом; SHA совпал у ресурсов приложения, шесть кадров разных состояний и отсутствие актива в резервном режиме проверены изолированным native Swift тестом без UI. Чистый публичный вариант, заново созданный без локального атласа, также успешно скомпилирован под обе simulator SDK; обе собранные .app не содержат папку PrivateMascotAssets. Единственное замечание Xcode — пропуск AppIntents metadata extraction (проект не использует AppIntents). Историческая проверка 0.5 не включала физическую установку. Размещение виджетов и визуальная проверка не подтверждены этим тестом. Это исходники, не подписанные IPA/App Store бинарники.
+- Xcode 27.3 (27C47), SDK iOS Simulator 27.3 и watchOS Simulator 27.3: обе схемы собраны с EXIT 0 / BUILD SUCCEEDED, без подписи, физических устройств и запуска симуляторов. Проверены встроенные расширения WidgetKit, идентификаторы/версия продукта, флаги NSSupportsLiveActivities и WKWatchOnly. iPhone и Watch simulator .app и .appex — arm64. Локальная 0.5 собрана с разрешённым атласом; SHA совпал у ресурсов приложения, шесть кадров разных состояний и отсутствие актива в резервном режиме проверены изолированным native Swift тестом без UI. Чистый публичный вариант, заново созданный без локального атласа, также успешно скомпилирован под обе simulator SDK; обе собранные .app не содержат папку PrivateMascotAssets. Единственное замечание Xcode — пропуск AppIntents metadata extraction (проект не использует AppIntents). Реальные Dynamic Island, виджеты, iPhone/Apple Watch и визуальное поведение ещё не проверены, программы не установлены. Это исходники, не подписанные IPA/App Store бинарники.
 
 ## Повторить компиляцию без подписи
 
@@ -92,6 +92,10 @@ Native iPhone keyboard extension embedded in the existing app; separate extensio
 
 Original Graphite Pixel Display font is bundled only within the application and keyboard extension, not a system font replacement. Additional Macintosh Tools widget provides explicit links to the existing local toolbox and timer; no personal data or new entitlement. The separate current Macintosh Calendar widget remains.
 
-Проверка 0.11: точные локальные и нейтральные iPhone/Watch simulator SDK сборки прошли, synthetic keyboard model tests PASS; keyboard extension metadata RequestsOpenAccess=false, только явные операции текущего поля ввода; original Graphite Pixel Display font and license matched. Real typing, permission or keyboard enabling not performed.
+### 0.12 staged ergonomics and Bro
 
-Verified physical iPhone and Watch 0.11 in-place installations. iPhone signed keyboard embedded, RequestsOpenAccess=false, separate extension ID and only standard development entitlements verified; no actual keyboard enable or input. Watch app-level font and existing widget only. No runtime permission, input, data or widget placement tested.
+Explicit RUS/ENG/123/#+= tabs, active shift/caps, proportional keys, a wide space and stock-like compact RU rows with Ё/Ъ on the upper row. Same offline keyboard, no added permission or context access. Bro is a local editable draft/preset view on iPhone and Watch; only user-configured allowlisted official ChatGPT /dots URL, no prefilled personal route. iPhone explicit Copy and Open operations; Watch opens a configured link only if supported, no automatic copying/sending or account login. Drafts remain local.
+
+Verified 0.12 synthetic explicit tabs/proportional keys, allowlisted Bro route and draft cap, both exact local and neutral iPhone/Watch simulator SDK builds. No typed data, actual personal route, messaging or permission tested.
+
+Verified 0.12 physical iPhone in-place install and exact version; all existing app/widget/keyboard entitlements unchanged. Watch last verified 0.11 because 0.12 physical link was unavailable. Exact neutral and local both simulator SDK builds passed; pure keyboard/Bro route/draft tests passed. No runtime input, actual route, messages, permission, visual placement or keyboard enabling tested.
