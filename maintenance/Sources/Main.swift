@@ -47,6 +47,17 @@ enum Tool:CaseIterable {
         case .storage:return "Хранилище"
         }
     }
+    var shortTitle:String {
+        switch self {
+        case .disk:return "Диск"
+        case .monitor:return "Нагрузка"
+        case .updates:return "Обновления"
+        case .backup:return "Копия"
+        case .desktop:return "Finder / Dock"
+        case .security:return "Защита"
+        case .storage:return "Хранилище"
+        }
+    }
     var symbol:String {
         switch self {
         case .disk:return "internaldrive"
@@ -110,10 +121,10 @@ final class Maintenance:ObservableObject {
         }
     }
 }
-private let graphite=Color(red:0.095,green:0.10,blue:0.105)
-private let panelColor=Color(red:0.15,green:0.155,blue:0.16)
-private let ash=Color(red:0.67,green:0.69,blue:0.70)
-private let silver=Color(red:0.88,green:0.89,blue:0.88)
+private let graphite=Color(white:0.10)
+private let panelColor=Color(white:0.16)
+private let ash=Color(white:0.69)
+private let silver=Color(white:0.91)
 struct PixelMac:View {
     var body:some View {
         Canvas { context,size in
@@ -124,24 +135,62 @@ struct PixelMac:View {
         }
     }
 }
+struct MaintenanceButtonStyle:ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration:Configuration)->some View {
+        MaintenanceButtonBody(configuration:configuration,reduceMotion:reduceMotion)
+    }
+}
+private struct MaintenanceButtonBody:View{
+    let configuration:ButtonStyle.Configuration
+    let reduceMotion:Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering=false
+    var body:some View{
+        configuration.label
+            .font(.system(size:12,weight:.semibold,design:.monospaced))
+            .padding(.horizontal,10).padding(.vertical,8)
+            .frame(minHeight:33)
+            .foregroundStyle(silver.opacity(enabled ? 1:0.42))
+            .background(Color(white:configuration.isPressed ? 0.31:hovering ? 0.26:0.20),in:RoundedRectangle(cornerRadius:5))
+            .overlay(RoundedRectangle(cornerRadius:5).stroke(ash.opacity(enabled ? 0.44:0.18),lineWidth:1))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985:1)
+            .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:configuration.isPressed)
+            .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:hovering)
+            .onHover{hovering=$0}
+    }
+}
 struct Card<C:View>:View {
     let title:String
     @ViewBuilder let content:C
-    var body:some View {VStack(alignment:.leading,spacing:9){Text(title.uppercased()).font(.system(size:11,weight:.bold,design:.monospaced)).foregroundStyle(ash);content}.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(panelColor,in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).stroke(ash.opacity(0.18),lineWidth:1))}
+    var body:some View {
+        VStack(alignment:.leading,spacing:0){
+            HStack(spacing:6){
+                Rectangle().stroke(silver,lineWidth:1).frame(width:9,height:9)
+                Text(title.uppercased()).font(.system(size:11,weight:.bold,design:.monospaced)).foregroundStyle(silver)
+                Spacer()
+                VStack(spacing:2){ForEach(0..<3){_ in Rectangle().fill(ash).frame(height:1)}}.frame(width:28)
+            }.padding(8).background(Color(white:0.22))
+            Rectangle().fill(ash.opacity(0.55)).frame(height:1)
+            VStack(alignment:.leading,spacing:9){content}.padding(13).frame(maxWidth:.infinity,alignment:.leading)
+        }.background(Rectangle().fill(panelColor).shadow(color:.black.opacity(0.55),radius:0,x:2,y:2))
+            .overlay(Rectangle().stroke(ash.opacity(0.45),lineWidth:1))
+    }
 }
 struct MaintenanceView:View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showPlan=false
     @ObservedObject var model:Maintenance
     var body:some View {
         VStack(spacing:0){
             HStack(spacing:13){
                 PixelMac().frame(width:42,height:52)
                 VStack(alignment:.leading,spacing:4){
-                    Text("MACINTOSH").font(.system(size:11,weight:.bold,design:.monospaced)).tracking(3).foregroundStyle(ash)
-                    Text("Maintenance").font(.system(size:28,weight:.semibold,design:.monospaced))
-                    Text("Контроль · Обслуживание · Ручные действия").font(.system(size:11,design:.monospaced)).foregroundStyle(ash)
+                    Text("MACINTOSH").font(.system(size:11,weight:.bold,design:.monospaced)).tracking(1).foregroundStyle(ash)
+                    Text("Maintenance").font(.system(size:26,weight:.semibold,design:.monospaced))
                 }
                 Spacer()
-                Button{model.refresh()}label:{Label("Обновить",systemImage:"arrow.clockwise")}.controlSize(.large)
+                Button{model.refresh()}label:{Image(systemName:"arrow.clockwise").font(.system(size:15,weight:.semibold))}.buttonStyle(MaintenanceButtonStyle()).accessibilityLabel("Обновить показатели").help("Обновить показатели")
             }.padding(20)
             ScrollView {
                 VStack(spacing:12){
@@ -151,40 +200,43 @@ struct MaintenanceView:View {
                             metric("Время работы",SystemFacts.duration(model.facts.uptime))
                             metric("Доступно на томе",model.facts.freeText)
                         }
-                        Text("Доступная ёмкость по системной оценке, не объём файлов для удаления.").font(.caption).foregroundStyle(ash)
+                        Text("Оценка ёмкости, не объём для удаления.").font(.caption).foregroundStyle(ash)
                     }
-                    Card(title:"02 / Проверки и обслуживание"){
+                    Card(title:"02 / Инструменты"){
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:185),spacing:8)],alignment:.leading,spacing:8){
                             ForEach(Tool.allCases,id:\.self){tool in
                                 Button{model.open(tool)}label:{
-                                    HStack{Image(systemName:tool.symbol).frame(width:19);Text(tool.title);Spacer();Image(systemName:"arrow.up.right").font(.caption)}
+                                    HStack{Image(systemName:tool.symbol).frame(width:19);Text(tool.shortTitle);Spacer();Image(systemName:"arrow.up.right").font(.caption)}
                                         .font(.system(size:11,weight:.semibold,design:.monospaced)).padding(8).frame(maxWidth:.infinity,alignment:.leading)
-                                }.buttonStyle(.borderless).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:6)).help(tool.guide)
+                                }.buttonStyle(MaintenanceButtonStyle()).accessibilityLabel(tool.title).help(tool.guide)
                             }
                         }
-                        Text(model.guide?.guide ?? "Выберите средство, чтобы увидеть безопасный порядок действий.").font(.system(size:11)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
+                        Text(model.guide?.guide ?? "Выберите инструмент.").font(.system(size:11)).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true).contentTransition(reduceMotion ? .identity:.opacity).animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:model.guide)
                         Divider()
                         Text("Брандмауэр • FileVault • Time Machine").font(.system(size:11,weight:.semibold,design:.monospaced))
-                        Text("Статус не подтверждён: проверьте его в штатных Настройках. Приложение не запрашивает права администратора и не читает пути резервных копий.").font(.caption).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
+                        Text("Проверьте статус в Настройках. Права администратора не нужны.").font(.caption).foregroundStyle(ash).fixedSize(horizontal:false,vertical:true)
                     }
-                    Card(title:"03 / Контрольная сумма SHA-256"){
-                        Button{model.selectFile()}label:{Label(model.hashing ? "Вычисление…" : "Выбрать один файл",systemImage:"doc.badge.plus")}.disabled(model.hashing)
-                        if model.hashing {ProgressView().controlSize(.small)}
+                    Card(title:"03 / SHA-256"){
+                        Button{model.selectFile()}label:{Label(model.hashing ? "Вычисление…" : "Выбрать один файл",systemImage:"doc.badge.plus")}.buttonStyle(MaintenanceButtonStyle()).disabled(model.hashing)
+                        if model.hashing {if reduceMotion{Text("Вычисление…").font(.caption).foregroundStyle(ash)}else{ProgressView().controlSize(.small)}}
                         if !model.digest.isEmpty {
                             Text(model.digest).font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                             TextField("Ожидаемая SHA-256 (необязательно)",text:$model.expected)
                             if !model.expected.isEmpty {Text(FileDigest.normalize(model.expected).map{$0==model.digest ? "Совпадает" : "Не совпадает"} ?? "Введите 64 шестнадцатеричных символа").font(.caption).foregroundStyle(ash)}
                         }
-                        Text("Локальная проверка целостности по вашему выбору. Не удостоверяет происхождение файла.").font(.caption).foregroundStyle(ash)
+                        Text("Локальная целостность, не подлинность файла.").font(.caption).foregroundStyle(ash)
                     }
                     Card(title:"04 / План обслуживания"){
-                        Text("1. Убедитесь, что резервная копия свежая.\n2. Проверьте обновления без автоматической установки.\n3. Оцените свободное место и нагрузку.\n4. При ошибках диска изучите сообщение и руководство Apple, затем вручную решите, запускать ли Первую помощь.").font(.system(size:12)).lineSpacing(5).fixedSize(horizontal:false,vertical:true)
-                        Text("Никакой очистки кэшей, ремонта, изменения настроек или перезапуска автоматически.").font(.caption).foregroundStyle(ash)
+                        DisclosureGroup("Открыть план",isExpanded:$showPlan){
+                        VStack(alignment:.leading,spacing:8){Text("1. Убедитесь, что резервная копия свежая.\n2. Проверьте обновления без автоматической установки.\n3. Оцените свободное место и нагрузку.\n4. При ошибках диска изучите сообщение и руководство Apple, затем вручную решите, запускать ли Первую помощь.").font(.system(size:12)).lineSpacing(5).fixedSize(horizontal:false,vertical:true)
+                        Text("Без автоочистки, ремонта и перезапуска.").font(.caption).foregroundStyle(ash)
+                        }.padding(.top,7)
+                        }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showPlan)
                     }
                 }.padding(.horizontal,20).padding(.bottom,16)
             }
-            Text(model.message).font(.system(size:11,design:.monospaced)).foregroundStyle(ash).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading).padding(14).background(panelColor)
-        }.frame(minWidth:610,minHeight:560).background(graphite).foregroundStyle(silver).preferredColorScheme(.dark)
+            Text(model.message).font(.system(size:11,design:.monospaced)).foregroundStyle(ash).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading).padding(14).background(panelColor).contentTransition(reduceMotion ? .identity:.opacity).animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:model.message)
+        }.frame(minWidth:610,minHeight:560).background(graphite).foregroundStyle(silver).preferredColorScheme(.dark).transaction{if reduceMotion{$0.animation=nil;$0.disablesAnimations=true}}
     }
     func metric(_ key:String,_ value:String)->some View {
         VStack(alignment:.leading,spacing:6){Text(key).font(.caption).foregroundStyle(ash);Text(value).font(.system(size:17,weight:.semibold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.6)}.frame(maxWidth:.infinity,alignment:.leading)

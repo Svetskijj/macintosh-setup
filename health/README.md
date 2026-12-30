@@ -7,14 +7,13 @@ A quick local self-observation diary in the same retro visual style. This is **n
 Requires Apple Silicon macOS 14+ and Swift from Xcode or Command Line Tools. In this directory run `./Build.sh` (includes a synthetic self-test) and open `Macintosh Health.app` from Finder.
 
 - Choose a mood and save: two taps. Optional energy, comfort and stress scales, generic tags and free-text notes.
-- Start/end an episode, only when you choose to record it.
 - Show a history and recent check-ins; the hide control changes presentation, not security.
 - Delete one entry or the journal with confirmation.
 - Export manually as JSON if useful. There is no automatic cloud sync or account.
 
-**Privacy:** real entries are written only after an explicit save or start action into the application's per-user Application Support directory, outside the source tree. Directory and file permissions are restricted. On mobile platforms the source requests local file protection and excludes the private folder from ordinary backup. This is not a promise of encryption on Mac: rely on your OS account protections, device lock and FileVault as appropriate. Exports are ordinary unencrypted files; keep them private and never commit them to Git. Removing the journal does not remove prior exports or system backup copies. If a data file is corrupted, the app does not silently overwrite it.
+**Privacy:** real entries are written only after an explicit save action into the application's per-user Application Support directory, outside the source tree. Directory and file permissions are restricted. On mobile platforms the source requests local file protection and excludes the private folder from ordinary backup. This is not a promise of encryption on Mac: rely on your OS account protections, device lock and FileVault as appropriate. Exports are ordinary unencrypted files; keep them private and never commit them to Git. Removing the journal does not remove prior exports or system backup copies. If a data file is corrupted, the app does not silently overwrite it.
 
-Mac v1.0.1 public build passed a clean synthetic self-test (validation, save/reload, episode, JSON, 0600, delete and corrupt-data protection). The public journal uses its own directory to avoid accessing a separate installation’s history.
+Mac v1.1 public build passed a clean synthetic self-test (ordinary check-ins, exact save/reload, validation, JSON, 0600, unknown schema and corrupt-data protection, deletion). This public version uses a fresh independent local journal namespace, schema v2, and does not migrate, inspect, delete or overwrite prior versions’ historical journals. Unknown schema is rejected without modifying the record. No private migration tools or data are included.
 
 The code does not use HealthKit, Apple Health read/write, iCloud, WatchConnectivity, external API, analytics or a server. It includes a test generating only synthetic data in a new temporary directory and cleaning it up. It contains no real journal history or sample exports.
 

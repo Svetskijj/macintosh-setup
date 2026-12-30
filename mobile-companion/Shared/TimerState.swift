@@ -1,0 +1,52 @@
+import Foundation
+
+struct Session: Codable, Hashable, Sendable {
+    enum Phase: String, Codable, Hashable, Sendable { case ready, running, paused, finished }
+    enum Kind: String, Codable, Hashable, CaseIterable, Sendable {
+        case focus, breakTime
+        var symbol: String {
+            switch self { case .focus: return "scope"; case .breakTime: return "cup.and.saucer" }
+        }
+        var label: String {
+            switch self { case .focus: return "Фокус"; case .breakTime: return "Перерыв" }
+        }
+        var seconds: Int {
+            switch self { case .focus: return 25*60; case .breakTime: return 5*60 }
+        }
+    }
+
+    private(set) var id = UUID()
+    private(set) var kind: Kind = .focus
+    private(set) var phase: Phase = .ready
+    private(set) var duration: Int = 25*60
+    private(set) var remaining: Int = 25*60
+    private(set) var end: Date?
+
+    func seconds(at now: Date) -> Int {
+        guard phase == .running, let end else { return remaining }
+        return max(0, min(duration, Int(ceil(min(Double(duration), max(0, end.timeIntervalSince(now)))))))
+    }
+    mutating func reconcile(at now: Date) {
+        if phase == .running && seconds(at: now) == 0 { phase = .finished; remaining = 0; end = nil }
+    }
+    mutating func select(_ kind: Kind) {
+        self = Session()
+        self.kind = kind
+        duration = kind.seconds
+        remaining = duration
+    }
+    mutating func toggle(at now: Date) {
+        reconcile(at: now)
+        switch phase {
+        case .running: remaining = seconds(at: now); end = nil; phase = .paused
+        case .ready, .paused: end = now.addingTimeInterval(Double(remaining)); phase = .running
+        case .finished: let selected = kind; select(selected); end = now.addingTimeInterval(Double(remaining)); phase = .running
+        }
+    }
+    mutating func reset() { select(kind) }
+    var isValid: Bool {
+        duration == kind.seconds && (0...duration).contains(remaining) &&
+        (phase == .running ? end != nil && remaining > 0 : end == nil) &&
+        (phase == .finished ? remaining == 0 : remaining > 0)
+    }
+}

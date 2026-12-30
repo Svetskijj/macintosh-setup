@@ -37,3 +37,8 @@ Companion.png
 # Local-only visual companion / pet assets
 pet-assets/
 sprite-sheet.png
+
+# Generated derivative icon sets (original 32px sources remain tracked)
+pixel-icons/iPhone-PNG-1024/
+pixel-icons/Mac-ICNS/
+pixel-icons/Preview*.png

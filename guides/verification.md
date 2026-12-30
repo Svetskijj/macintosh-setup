@@ -9,18 +9,19 @@ All builds were run in separate temporary folders, without opening app UI, chang
 | Component | Test result |
 |---|---|
 | Studio 1.2 public art variant | Clean build PASS. All six modes and exact loop endpoints; six decoded PNGs at 1290×2796/2880×1800; 1080×2340 H.264 movie of 10.0 s, 300 decoded frames at 30 fps; median adjacent difference 0.03142, max 0.04960, loop seam 0.03405. |
-| Island 1.4.2 | Clean build PASS. Anchored geometry, side clock, timer, synthetic Music metadata/progress, allowed actions/seek bounds/stale-track guards/repeat/shuffle, activity priority/history, generic System Care path mapping, original pixel menu glyphs/preferences, manual tracker and persisted toggles. Actual live Music control and exact menu-bar position/visibility not separately verified; system clock remains present. |
+| Island 1.5.11 public beta | Clean build and synthetic self-test: anchored notch/normal/secondary-display geometry, center-gap click-through bridge, tucked idle geometry and bounded 21-scalar retro pixel-bar history, timer, Music mock/seek bounds/stale-track guards/repeat/shuffle, activity priority/history and pulse, safe generic tool paths, pixel menu glyphs, synthetic RMS/energy/silence and five mocked HAL cleanup prefixes, playback-only opt-in and consent restore/clear; dormant task code removed. Actual audio input, permission prompt, real music controls and actual physical notch or menu visibility not tested. No BPM or exact beat claim. |
 | Companion 1.0 public variant | Clean build PASS. Local clock, countdown, preference persistence, unavailable app handling, link validation, mock Music progress/allowed command; no app/network launch or volume changes during test. |
-| Health 1.0.1 public variant | Clean build PASS. Synthetic check-in/episode, validation, reload, JSON export, permissions 0600, deletion and corrupt-data protection; no real records touched. |
-| Maintenance 1.0 | Clean build PASS; local system metadata, uptime formatting, known SHA-256 vector, expected checksum validation, seven fixed native UI targets. No live file selected or maintenance initiated. |
-| System Care 1.0 | Clean build PASS; real public aggregate CPU/RAM/volume/thermal/battery sample; synthetic cache aggregate, broad-root and symlink rejection, bounded scan, synthetic leftovers. No live user caches inspected. |
+| Health 1.1 public variant | Clean build PASS. Fresh generic schema v2 in distinct journal namespace. Synthetic ordinary check-ins and notes, exact reload/export, validation, unknown schema without overwrite, permissions 0600, deletion and corrupt-data protection; no migration tools or real records touched. |
+| Maintenance 1.1 | Clean build PASS; local system metadata, uptime formatting, known SHA-256 vector, expected checksum validation, seven fixed native UI targets. No live file selected or maintenance initiated. |
+| System Care 1.1 | Clean build PASS; real public aggregate CPU/RAM/volume/thermal/battery sample; synthetic cache aggregate, broad-root and symlink rejection, bounded scan, synthetic leftovers. No live user caches inspected. |
+| Mobile Companion 0.3 | PASS 10 pure Swift timer-model assertions, shared SwiftUI macOS type-check including the real proportion-based pixel timer bar, all mobile Swift syntax parses, project/plist lint and source manifest. No iOS/watchOS SDK build, signing, installation or runtime Live Activity/Watch verification. |
 | iOS/watchOS Health and System Care source | Present; not compiled, signed, installed or tested on companion devices. |
 
 Technical self-tests do not prove complete workflow behavior on every macOS version, device or screen. We did not open the public build's UI in the native test. Some original local app UIs were exercised during development; public builds and the latest System Care UI were not opened during native self-tests. Actual execution on other devices remains to be verified by users. Studio's toolchain emitted AVFoundation deprecation warnings, not build failures.
 
 ## Portable checks
 
-The source-only package was checked for private path/email/credential patterns, personal names, individualized medical presets or artifacts, and references to proprietary system artwork. All binary files included are six new original PNGs; there are no executable bundles, game binaries, health logs or private configuration exports. PNG images decode; plists parse, shell scripts pass `bash -n`; the synthetic frame stats and config-backup helpers pass seven Python tests.
+The source-only package was checked for private path/email/credential patterns, personal names, individualized medical presets or artifacts, and references to proprietary system artwork. All binary files included are six original Studio scene PNGs and 54 original 32×32 Pixel Icons source glyph PNGs; there are no executable bundles, game binaries, health logs or private configuration exports. PNG images decode; each Pixel Icons glyph passes CRC, 32×32 RGB, exact two-color palette, distinct raw-pixel hash and index correspondence. Generator Python AST parses, original generated assets were verified separately; large derivative icons, previews and private mascot artwork are excluded. Pillow regeneration on Mac was not tested. Plists parse, shell scripts pass `bash -n`; the synthetic frame stats and config-backup helpers pass seven Python tests.
 
 Reproduce with:
 ```bash
@@ -30,11 +31,11 @@ python3 -m unittest discover -s gaming/scripts -p 'test_*.py'
 
 On a compatible Mac:
 - `studio/Build.sh --self-test`; then open the app yourself to inspect the six scenes, clock, theme and export.
-- `island/build.sh`; check the status-icon Show/Hide, expand/collapse, timer and clock. Enable optional Music only if you wish to grant Automation. Check Spaces on your own Mac; do not infer fullscreen behavior.
+- `island/build.sh`; check the status-icon Show/Hide, expand/collapse, timer and clock. Enable optional Music only if you wish to grant Automation. Experimental energy waves require a separate explicit opt-in and macOS system audio approval; no actual audio tested in public build. Check notch and Spaces on your own Mac; do not infer fullscreen behavior.
 - `companion/build.sh`; test app folder selection and open only the desired linked component. Opt in separately to Music/sound.
 - `health/Build.sh`; confirm empty default public journal. For UI dry runs use `--demo`; never test with actual health entries.
 - `system-care/Build.sh`; self-test uses aggregate system facts and synthetic caches. Do not select real cache folders as automated test data.
 - `maintenance/build.sh`; self-test verifies a known synthetic hash and safe system facts, without running maintenance or selecting personal files.
-- Open either Xcode mobile project only with compatible installed SDK and your own signing team; choose a fresh development bundle identifier. Verify separately on the devices.
+- Open the appropriate one of the three Xcode mobile projects only with compatible installed SDK and your own signing team; choose a fresh development bundle identifier. Verify separately on the devices.
 
 No public build is distributed as a notarized or official Apple product. This package is source-only.

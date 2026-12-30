@@ -1,0 +1,55 @@
+﻿slug,name_ru,application,platform,category,iphone_png,mac_icns,source_32px,sha256_1024
+phone,Телефон,Phone,iPhone,Система,iPhone-PNG-1024/phone.png,Mac-ICNS/phone.icns,Source-Pixel-32/phone.png,16c6f3a84dcae2d5eef6daccd3485a18ccfd4bcc38e1fe6a2b9080ed4e825e8c
+messages,Сообщения,Messages,iPhone / Mac,Система,iPhone-PNG-1024/messages.png,Mac-ICNS/messages.icns,Source-Pixel-32/messages.png,3ce4d91872ba4e1fcc20fb5a84c0cefbd1873134b1a9728df19f0939bc127c58
+facetime,FaceTime,FaceTime,iPhone / Mac,Система,iPhone-PNG-1024/facetime.png,Mac-ICNS/facetime.icns,Source-Pixel-32/facetime.png,519ec60aa3d9edf76a1ef30cfaa9603c35c4d7c674ea709daed1f3b40c22d243
+safari,Safari,Safari,iPhone / Mac,Система,iPhone-PNG-1024/safari.png,Mac-ICNS/safari.icns,Source-Pixel-32/safari.png,2ef63a78f59c47432ae128856c91bc1a7e316e9c8df4a08ed361e07d71b5c978
+mail,Почта,Mail,iPhone / Mac,Система,iPhone-PNG-1024/mail.png,Mac-ICNS/mail.icns,Source-Pixel-32/mail.png,b1c92fc6977dd286f30ebd7eb4dce5bdaae5a0646f16bc7b60c72fabe568ee43
+calendar,Календарь,Calendar,iPhone / Mac,Система,iPhone-PNG-1024/calendar.png,Mac-ICNS/calendar.icns,Source-Pixel-32/calendar.png,e63ee4faa3876a6c314d4f19eede7e2bfdae87998a7c3bafab257dcf31726420
+clock,Часы,Clock,iPhone / Mac,Система,iPhone-PNG-1024/clock.png,Mac-ICNS/clock.icns,Source-Pixel-32/clock.png,9cf0411f05817cd9677e6893acd6d38575215319970710d0304d473a0e5394a8
+photos,Фото,Photos; generic framed landscape,iPhone / Mac,Система,iPhone-PNG-1024/photos.png,Mac-ICNS/photos.icns,Source-Pixel-32/photos.png,38e3064344112b5293a0e77f814fc62f7aec6332e561973b1ceaa80d42e5a383
+camera,Камера,Camera,iPhone,Система,iPhone-PNG-1024/camera.png,Mac-ICNS/camera.icns,Source-Pixel-32/camera.png,4a215fc9c7105353a9561a0dd381f0c2e715dd94d4ac77c83b16cd60c8b7d5c2
+settings,Настройки,Settings / System Settings,iPhone / Mac,Система,iPhone-PNG-1024/settings.png,Mac-ICNS/settings.icns,Source-Pixel-32/settings.png,60248789690f63402284b3a9509569e476c303c2d59d02bdb2ec554ef81e972a
+app-store,App Store,App Store,iPhone / Mac,Система,iPhone-PNG-1024/app-store.png,Mac-ICNS/app-store.icns,Source-Pixel-32/app-store.png,8b286f976eac567173ef130e4d1b03a5a0c4083c8c1379e237caf0fc4d4a044c
+files,Файлы,Files,iPhone,Система,iPhone-PNG-1024/files.png,Mac-ICNS/files.icns,Source-Pixel-32/files.png,74b3eeacd55612337f478f569cd70a864ae5f2dad082a128309794aa6fb30ea9
+contacts,Контакты,Contacts,iPhone / Mac,Система,iPhone-PNG-1024/contacts.png,Mac-ICNS/contacts.icns,Source-Pixel-32/contacts.png,948068ef45049d866fd973b99fd6470f2e98bc805788f12920fc9ca8c1371daa
+reminders,Напоминания,Reminders,iPhone / Mac,Система,iPhone-PNG-1024/reminders.png,Mac-ICNS/reminders.icns,Source-Pixel-32/reminders.png,a4bddb12ef1ca8bba72619e62b83c8da442e41e41909c4af883530ca03f378ac
+notes,Заметки,Notes,iPhone / Mac,Система,iPhone-PNG-1024/notes.png,Mac-ICNS/notes.icns,Source-Pixel-32/notes.png,391aa8b19f3d42e1df4cb7cd69f0c4ef950b7b179ca6549e704ffad8a388812d
+maps,Карты,Maps,iPhone / Mac,Система,iPhone-PNG-1024/maps.png,Mac-ICNS/maps.icns,Source-Pixel-32/maps.png,212639ac04288242a8b4fe2f8773fc46e94df05e12235c8bd1f0bfa0dd846894
+weather,Погода,Weather,iPhone / Mac,Система,iPhone-PNG-1024/weather.png,Mac-ICNS/weather.icns,Source-Pixel-32/weather.png,bf439d3274e553ea28b4fa4be9fcc45c8430be27a1b2a3b2f3c082364afca035
+music,Музыка,Music,iPhone / Mac,Система,iPhone-PNG-1024/music.png,Mac-ICNS/music.icns,Source-Pixel-32/music.png,c66c6f0733602abf9f1677df82777aeb68b586119a8cefbb5d2d0b498c16e605
+podcasts,Подкасты,Podcasts,iPhone / Mac,Система,iPhone-PNG-1024/podcasts.png,Mac-ICNS/podcasts.icns,Source-Pixel-32/podcasts.png,48fafcb59ea27f3a28b5ede709b87a41ee6a433c76e9d4715a51b59adda994eb
+health,Здоровье,Apple Health; generic heart,iPhone,Система,iPhone-PNG-1024/health.png,Mac-ICNS/health.icns,Source-Pixel-32/health.png,e9960bb5c2638becb77dec5b5f5a2cdc1b20ecf3329bf155ab3e5a26c5dba565
+watch,Watch,Watch,iPhone,Система,iPhone-PNG-1024/watch.png,Mac-ICNS/watch.icns,Source-Pixel-32/watch.png,6ee74f90dbb8804215d5fb48672df497133f6d97cb9bdd64852edd5cac877d9c
+wallet,Wallet,Wallet,iPhone,Система,iPhone-PNG-1024/wallet.png,Mac-ICNS/wallet.icns,Source-Pixel-32/wallet.png,c57901caa9d0d4ccc13a6882a867950590a25db4dbcff42d0f0a63d25f86ee15
+shortcuts,Команды,Shortcuts,iPhone / Mac,Система,iPhone-PNG-1024/shortcuts.png,Mac-ICNS/shortcuts.icns,Source-Pixel-32/shortcuts.png,8821e6f5cfb29a62d636abef83b9d2e2e84d066b02bd34604e3542c91691c402
+calculator,Калькулятор,Calculator,iPhone / Mac,Система,iPhone-PNG-1024/calculator.png,Mac-ICNS/calculator.icns,Source-Pixel-32/calculator.png,d6f31c8659762c6a81ace06a3b594fbe67ebad0ea119010db98a04b7d33ea306
+finder,Finder,Finder / generic file explorer,Mac,Mac,iPhone-PNG-1024/finder.png,Mac-ICNS/finder.icns,Source-Pixel-32/finder.png,433ac71a4e83d09f55369ec9124ba5971a30471fe4fc73799a0dfb9f115949fc
+terminal,Терминал,Terminal,Mac,Mac,iPhone-PNG-1024/terminal.png,Mac-ICNS/terminal.icns,Source-Pixel-32/terminal.png,2a8fdbbaaebc709b488e899007f23ce9afad5999eab7072cde07d93cd09ce353
+telegram,Telegram,Generic paper-plane messenger,iPhone / Mac,Связь,iPhone-PNG-1024/telegram.png,Mac-ICNS/telegram.icns,Source-Pixel-32/telegram.png,9b13958b415458c83df8cc9ed7514f002967fce2ae6ab8831dc3f8548fa6d135
+whatsapp,WhatsApp,Generic phone messenger,iPhone / Mac,Связь,iPhone-PNG-1024/whatsapp.png,Mac-ICNS/whatsapp.icns,Source-Pixel-32/whatsapp.png,e91309b8280e96e2e45718a83468ee5d1b90b9f94c68a9cceaacf1b3196dfa3e
+discord,Discord,Generic gamepad chat,iPhone / Mac,Связь,iPhone-PNG-1024/discord.png,Mac-ICNS/discord.icns,Source-Pixel-32/discord.png,43c736309861a8b051641c97afdf525fd80e4f303f0b2d0e8b0c0d577a4d51a6
+google,Google,Generic G search,iPhone / Mac,Связь,iPhone-PNG-1024/google.png,Mac-ICNS/google.icns,Source-Pixel-32/google.png,24fa581a36ed0399bc63529808418f59e6b856176901a58cda9dfc22d0cbea45
+yandex,Яндекс,Generic Я search,iPhone / Mac,Связь,iPhone-PNG-1024/yandex.png,Mac-ICNS/yandex.icns,Source-Pixel-32/yandex.png,4cad24be74838844b3e57d815f61d99b928269d28157063e2c8f04d513881e0e
+wb-seller,WB Seller,Seller shopping-bag pictogram,iPhone / Mac,Работа,iPhone-PNG-1024/wb-seller.png,Mac-ICNS/wb-seller.icns,Source-Pixel-32/wb-seller.png,0920445a7c6bf83e56ee979ce13ca5ff98757e1d319d95c4bc8e0fb6761ac094
+chatgpt-bro,ChatGPT / Бро,"Generic smiling CRT, not official logo",iPhone / Mac,Работа,iPhone-PNG-1024/chatgpt-bro.png,Mac-ICNS/chatgpt-bro.icns,Source-Pixel-32/chatgpt-bro.png,e084656ce356109f2944621237993f158814b29e8dd9a58b14c812174a8ff580
+macintosh-island,Macintosh Island,Our Island utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/macintosh-island.png,Mac-ICNS/macintosh-island.icns,Source-Pixel-32/macintosh-island.png,efcd41cdabe466f18a0cfe36ea5856465f1a4b1e80265b61468879eef26706f6
+macintosh-system-care,System Care,Our System Care utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/macintosh-system-care.png,Mac-ICNS/macintosh-system-care.icns,Source-Pixel-32/macintosh-system-care.png,2290b705a34c85cf4aad7d51a7328418f694b23ca15fd6c21dd1627698599792
+macintosh-health,Macintosh Health,Our Health utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/macintosh-health.png,Mac-ICNS/macintosh-health.icns,Source-Pixel-32/macintosh-health.png,68b7f89d68c8303fff363c060be19f64869d90768d78d5879fcfcf56126cfe6b
+macintosh-studio,Macintosh Studio,Our Studio utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/macintosh-studio.png,Mac-ICNS/macintosh-studio.icns,Source-Pixel-32/macintosh-studio.png,64b428be6d31f1b7e94c034330a0e911b4adca15f05f2d93a93082a8cfdaf6ed
+happy-mac-companion,Happy Mac Companion,Our Companion utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/happy-mac-companion.png,Mac-ICNS/happy-mac-companion.icns,Source-Pixel-32/happy-mac-companion.png,c57ce159a4825b0be6a6aa226d54e7cad62b9b137a26badde75d272ded2fc256
+maintenance,Maintenance,Our Maintenance utility,Mac / icon only,Наши утилиты,iPhone-PNG-1024/maintenance.png,Mac-ICNS/maintenance.icns,Source-Pixel-32/maintenance.png,35e823ad385b2806f34e04adf551a712970dec54f021cc3b5525d4cdf42c07d0
+browser,Браузер,Any browser / Chrome / Firefox,iPhone / Mac,Дополнительно,iPhone-PNG-1024/browser.png,Mac-ICNS/browser.icns,Source-Pixel-32/browser.png,6700ff63c2d86933f10985f5eccbea1b4a9ddfb97e17313c79c2d113ba7fa80f
+books,Книги,Books / reader,iPhone / Mac,Дополнительно,iPhone-PNG-1024/books.png,Mac-ICNS/books.icns,Source-Pixel-32/books.png,1d755915d83ccb7fb25b1f1a12bfe24afa711b98fc525255942e08ec2830de9c
+tv,TV / Видео,TV / video,iPhone / Mac,Дополнительно,iPhone-PNG-1024/tv.png,Mac-ICNS/tv.icns,Source-Pixel-32/tv.png,8fc6ec799a5a2c724ad1f075401d14a900d837da10d0daa24008520567bf2619
+fitness,Фитнес,Fitness,iPhone / Mac,Дополнительно,iPhone-PNG-1024/fitness.png,Mac-ICNS/fitness.icns,Source-Pixel-32/fitness.png,baf75cdbe45d9a836b89b590b787401f74f77d8ed2e98ec450fdee975f2fa1f6
+games,Игры,Games / Game Center,iPhone / Mac,Дополнительно,iPhone-PNG-1024/games.png,Mac-ICNS/games.icns,Source-Pixel-32/games.png,b4dfe0ecadd968734041b711f0f42316577a05fc99043aed2729a48c50a85d45
+downloads,Загрузки,Downloads,iPhone / Mac,Дополнительно,iPhone-PNG-1024/downloads.png,Mac-ICNS/downloads.icns,Source-Pixel-32/downloads.png,acaef6fb9af9e5504eaaceb477a532f3a5772bf83c5ec1e32b7d766ee105e728
+cloud,Облако,Cloud storage / iCloud Drive,iPhone / Mac,Дополнительно,iPhone-PNG-1024/cloud.png,Mac-ICNS/cloud.icns,Source-Pixel-32/cloud.png,70af0fd42a903254c5adb5f6ffb1e0656383c8d54a0055db604c41e8af0fcd5e
+security,Безопасность,Security / firewall / antivirus,iPhone / Mac,Дополнительно,iPhone-PNG-1024/security.png,Mac-ICNS/security.icns,Source-Pixel-32/security.png,169540c06f83c689bc97502226696a5919d36a1b8deb62975cdc6e84bdcf90ec
+work,Работа,Work folder,iPhone / Mac,Дополнительно,iPhone-PNG-1024/work.png,Mac-ICNS/work.icns,Source-Pixel-32/work.png,0623edab85b2550f4a64db85328d8e30c97dc2de1104b3682bde3785908e21af
+document,Документы,Documents / Pages / Word,iPhone / Mac,Дополнительно,iPhone-PNG-1024/document.png,Mac-ICNS/document.icns,Source-Pixel-32/document.png,ce56dd14d24605c65bbf371d99471d0938394e2a06816afbd0bb503c4ec20b70
+generic-app,Приложение,Fallback for any unlisted app,iPhone / Mac,Дополнительно,iPhone-PNG-1024/generic-app.png,Mac-ICNS/generic-app.icns,Source-Pixel-32/generic-app.png,7d1f9679dbf2ff756d33d6229540655083270871547e4132514b99e145317462
+folders,Папки,Folder stack,iPhone / Mac,Дополнительно,iPhone-PNG-1024/folders.png,Mac-ICNS/folders.icns,Source-Pixel-32/folders.png,27f1eecd4bf45602dfa6ca7977f78d301ebd39b15d6d81232b1ce1928dd6240b
+passwords,Пароли,Passwords / password managers,iPhone / Mac,Дополнительно,iPhone-PNG-1024/passwords.png,Mac-ICNS/passwords.icns,Source-Pixel-32/passwords.png,7668f4a927f09e2e4e9e0134e73e2725f52ec389fc53cedc79f42027177f115f
+search,Поиск,Generic search / Spotlight,iPhone / Mac,Дополнительно,iPhone-PNG-1024/search.png,Mac-ICNS/search.icns,Source-Pixel-32/search.png,ecab47e64365db227e60fba7b51f339a19918f91b15fddcce6eed593bc56ea13
+finance,Финансы,Generic calculator / finance category,iPhone / Mac,Дополнительно,iPhone-PNG-1024/finance.png,Mac-ICNS/finance.icns,Source-Pixel-32/finance.png,811f4d4e286deabf8bc172e4756a15dc40f42bbc4133e8e9e0566581b4ace637

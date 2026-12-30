@@ -202,6 +202,36 @@ func leftoverPreview(base:URL,limit:Int=300,timeout:Double=2.5,resolver:(String)
 #endif
 
 private let ink=Color(white:0.06),paper=Color(white:0.91),canvas=Color(white:0.68)
+// A restrained local feedback animation. Nothing animates continuously.
+struct CareButtonStyle:ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration:Configuration)->some View {
+        CareButtonBody(configuration:configuration,reduceMotion:reduceMotion)
+    }
+}
+private struct CareButtonBody:View{
+    let configuration:ButtonStyle.Configuration
+    let reduceMotion:Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering=false
+    var body:some View {
+        let surface=configuration.label
+            .font(.system(size:12,weight:.semibold,design:.monospaced))
+            .padding(.horizontal,12).padding(.vertical,8)
+            .frame(minHeight:33)
+            .foregroundStyle(ink.opacity(enabled ? 1:0.42))
+            .background((configuration.isPressed ? Color(white:0.69):hovering ? Color(white:0.78):Color(white:0.86)),in:RoundedRectangle(cornerRadius:5))
+            .overlay(RoundedRectangle(cornerRadius:5).stroke(ink.opacity(enabled ? 0.7:0.25),lineWidth:1))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985:1)
+            .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:configuration.isPressed)
+            .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:hovering)
+        #if os(macOS)
+        surface.onHover{hovering=$0}
+        #else
+        surface
+        #endif
+    }
+}
 struct Panel<Content:View>:View {
     let title:String
     @ViewBuilder var content:Content
@@ -220,23 +250,27 @@ struct Panel<Content:View>:View {
     }
 }
 struct Metric:View{
-    let title:String;let value:String;var fraction:Double?=nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title:String;let value:String;var fraction:Double?=nil;var icon:String?=nil
     var body:some View{
         VStack(alignment:.leading,spacing:4){
             HStack{
-                Text(title).font(.system(size:11,weight:.bold,design:.monospaced))
+                HStack(spacing:4){if let icon{Image(systemName:icon).accessibilityHidden(true)};Text(title)}.font(.system(size:11,weight:.bold,design:.monospaced))
                 Spacer(minLength:4)
-                Text(value).font(.system(size:14,weight:.semibold,design:.monospaced)).multilineTextAlignment(.trailing)
+                Text(value).font(.system(size:14,weight:.semibold,design:.monospaced)).multilineTextAlignment(.trailing).lineLimit(2).minimumScaleFactor(0.75).contentTransition(reduceMotion ? .identity:.numericText())
             }
             if let fraction {
                 GeometryReader{g in HStack(spacing:0){Rectangle().fill(ink).frame(width:g.size.width*max(0,min(1,fraction)));Spacer(minLength:0)}}.frame(height:7)
                     .overlay(Rectangle().stroke(ink,lineWidth:1))
+                    .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:fraction)
             }
         }
         .padding(.vertical,2)
+        .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:value)
     }
 }
 struct Dashboard:View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var monitor=Monitor.shared
     #if os(macOS)
     @State var picking=false
@@ -244,62 +278,77 @@ struct Dashboard:View {
     @State var previewing=false
     @State var leftoverText="Не запущено: ничего не сканируется автоматически."
     @State var detecting=false
+    @State private var showCache=false
+    @State private var showLeftovers=false
+    @State private var showTools=false
     #endif
     var body:some View{
         let s=monitor.snapshot
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                Text("MACINTOSH SYSTEM CARE").font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1)
-                Text("Система").font(.system(size:27,weight:.bold,design:.monospaced))
-                Text("ЛОКАЛЬНО • ТОЛЬКО ЧТЕНИЕ").font(.system(size:10,weight:.semibold,design:.monospaced))
-                Panel(title:"01 / ЖИВОЕ СОСТОЯНИЕ"){
+                HStack(alignment:.center){
+                    VStack(alignment:.leading,spacing:2){
+                        Text("SYSTEM CARE").font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1)
+                        Text("Система").font(.system(size:25,weight:.bold,design:.monospaced))
+                    }
+                    Spacer()
+                    Button{monitor.sample()}label:{Image(systemName:"arrow.clockwise").font(.system(size:15,weight:.semibold))}
+                        .buttonStyle(CareButtonStyle()).accessibilityLabel("Обновить показатели")
+                }
+                Panel(title:"01 / СОСТОЯНИЕ"){
                     VStack(spacing:8){
                         #if os(macOS)
-                        Metric(title:"CPU",value:s.cpu.map{String(format:"%.0f%%",$0)} ?? "Измерение…",fraction:s.cpu.map{$0/100})
-                        Metric(title:"Память (событие)",value:s.memoryPressure)
+                        Metric(title:"CPU",value:s.cpu.map{String(format:"%.0f%%",$0)} ?? "Измерение…",fraction:s.cpu.map{$0/100},icon:"cpu")
+                        Metric(title:"Давление RAM",value:s.memoryPressure,icon:"gauge").accessibilityLabel("Последнее событие давления памяти: "+s.memoryPressure)
                         #endif
-                        Metric(title:"Физическая RAM",value:gigabytes(Int64(s.ramBytes)))
-                        Metric(title:"Свободно на диске",value:gigabytes(s.diskFree),fraction: {if let f=s.diskFree,let t=s.diskTotal,t>0{return Double(f)/Double(t)};return nil}())
-                        Metric(title:"Объём диска",value:gigabytes(s.diskTotal))
-                        Metric(title:"Батарея",value:s.battery.map{String($0)+"%"} ?? "Недоступно",fraction:s.battery.map{Double($0)/100})
-                        Metric(title:"Сеть",value:s.network)
-                        Metric(title:"Тепло (состояние)",value:s.thermal)
-                        Text("Обновление ~5 с • "+s.updated.formatted(.dateTime.hour().minute().second())).font(.caption)
-                        Button("Обновить"){monitor.sample()}.buttonStyle(.bordered)
+                        Metric(title:"RAM",value:gigabytes(Int64(s.ramBytes)),icon:"memorychip").accessibilityLabel("Физическая оперативная память: "+gigabytes(Int64(s.ramBytes)))
+                        Metric(title:"Свободно",value:gigabytes(s.diskFree),fraction: {if let f=s.diskFree,let t=s.diskTotal,t>0{return Double(f)/Double(t)};return nil}(),icon:"internaldrive").accessibilityLabel("Свободное место на диске: "+gigabytes(s.diskFree))
+                        Metric(title:"Диск",value:gigabytes(s.diskTotal),icon:"externaldrive")
+                        Metric(title:"Батарея",value:s.battery.map{String($0)+"%"} ?? "Недоступно",fraction:s.battery.map{Double($0)/100},icon:"battery.50")
+                        Metric(title:"Сеть",value:s.network,icon:"network")
+                        Metric(title:"Нагрев",value:s.thermal,icon:"thermometer").accessibilityLabel("Тепловое состояние: "+s.thermal)
+                        Text(s.updated.formatted(.dateTime.hour().minute().second())).font(.system(size:10,design:.monospaced)).accessibilityLabel("Последнее обновление, "+s.updated.formatted(.dateTime.hour().minute().second()))
                     }
                 }
                 #if os(macOS)
-                Panel(title:"02 / БЕЗОПАСНЫЙ ПРОСМОТР КЕША"){
+                Panel(title:"02 / КЕШ"){
+                    DisclosureGroup("Выбрать и оценить кеш",isExpanded:$showCache){
                     VStack(alignment:.leading,spacing:8){
-                        Text("Выбирается одна папка приложения внутри ~/Library/Caches. Только суммарный выделенный объём и число файлов, без чтения содержимого, имён или ссылок.").font(.caption)
+                        Text("Одна папка ~/Library/Caches: только объём и число файлов. Без содержимого, имён и ссылок.").font(.caption)
                         Text(previewText).font(.system(size:12,design:.monospaced))
-                        Button(previewing ? "Подсчёт…":"Выбрать папку кеша…"){picking=true}.buttonStyle(.bordered).disabled(previewing)
-                        Text("Время и количество записей ограничены. Оценка не означает, что весь объём можно освободить. Ничего не удаляется.").font(.caption)
-                    }
+                        Button(previewing ? "Подсчёт…":"Выбрать папку кеша…"){picking=true}.buttonStyle(CareButtonStyle()).disabled(previewing)
+                        Text("Ограниченная оценка, не объём для удаления. Ничего не удаляется.").font(.caption)
+                    }.padding(.top,7)
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showCache)
                 }
-                Panel(title:"03 / ОСТАТКИ ПРИЛОЖЕНИЙ"){
+                Panel(title:"03 / ОСТАТКИ"){
+                    DisclosureGroup("Проверить возможные остатки",isExpanded:$showLeftovers){
                     VStack(alignment:.leading,spacing:8){
-                        Text("Только прямые подкаталоги ~/Library/Caches с обычным идентификатором приложения; проверка регистрации через NSWorkspace. Без чтения содержимого, имён в отчёте, Preferences/Containers и других папок.").font(.caption)
+                        Text("Прямые папки ~/Library/Caches и регистрация приложений. Без чтения содержимого и других папок; имена не выводятся.").font(.caption)
                         Text(leftoverText).font(.system(size:12,design:.monospaced))
-                        Button(detecting ? "Проверка…":"Проверить возможные остатки"){detectLeftovers()}.buttonStyle(.bordered).disabled(detecting)
-                        Button("Открыть папку Caches в Finder"){NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches",isDirectory:true))}.buttonStyle(.bordered)
-                        Text("Не зарегистрировано ≠ удалено или безопасно. Кандидаты могут принадлежать вспомогательным компонентам, внешним томам или работающим приложениям; никакой очистки.").font(.caption)
-                    }
+                        Button(detecting ? "Проверка…":"Проверить возможные остатки"){detectLeftovers()}.buttonStyle(CareButtonStyle()).disabled(detecting)
+                        Button("Открыть папку Caches в Finder"){NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches",isDirectory:true))}.buttonStyle(CareButtonStyle())
+                        Text("Нет регистрации ≠ можно удалить. Возможны работающие компоненты и внешние тома.").font(.caption)
+                    }.padding(.top,7)
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showLeftovers)
                 }
-                Panel(title:"04 / ШТАТНЫЕ ИНСТРУМЕНТЫ"){
+                Panel(title:"04 / ИНСТРУМЕНТЫ"){
+                    DisclosureGroup("Открыть инструменты macOS",isExpanded:$showTools){
                     VStack(alignment:.leading,spacing:6){
-                        Button("Мониторинг системы"){launchApp(bundle:"com.apple.ActivityMonitor")}.buttonStyle(.bordered)
-                        Button("Настройки системы → Хранилище"){launchApp(bundle:"com.apple.systempreferences")}.buttonStyle(.bordered)
-                        if let url=moleURL(){Button("Открыть установленный Mole"){launchURL(url)}.buttonStyle(.bordered)}
+                        Button("Мониторинг системы"){launchApp(bundle:"com.apple.ActivityMonitor")}.buttonStyle(CareButtonStyle())
+                        Button("Настройки системы → Хранилище"){launchApp(bundle:"com.apple.systempreferences")}.buttonStyle(CareButtonStyle())
+                        if let url=moleURL(){Button("Открыть установленный Mole"){launchURL(url)}.buttonStyle(CareButtonStyle())}
                         Text("Открываются по нажатию. Очистка, удаление приложений, cookies и сессий не выполняются.").font(.caption)
-                    }
+                    }.padding(.top,7)
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showTools)
                 }
                 #else
-                Text("Мобильная версия показывает только доступные показатели устройства. Системная очистка и список сторонних приложений не поддерживаются iOS/watchOS.").font(.caption)
+                Text("На iPhone и Watch — только доступные показатели. Системной очистки нет.").font(.caption)
                 #endif
-                Text("Никаких отправок данных, фоновой автоочистки, запросов к сетевым сервисам или изменения настроек. Сеть — только статус интерфейса.").font(.caption)
+                Text("Только чтение • без очистки и передачи данных.").font(.caption)
             }.padding(13).foregroundStyle(ink)
         }.background(canvas.ignoresSafeArea()).preferredColorScheme(.light)
+        .transaction{if reduceMotion{$0.animation=nil;$0.disablesAnimations=true}}
         .onAppear{monitor.start()}
         #if os(macOS)
         .frame(minWidth:450,minHeight:520)

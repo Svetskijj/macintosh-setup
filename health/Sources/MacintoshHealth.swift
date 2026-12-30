@@ -15,20 +15,55 @@ struct CheckIn: Codable, Identifiable, Equatable {
     var symptoms: [String] = []
     var note: String = ""
 }
-struct Episode: Codable, Identifiable, Equatable {
-    var id = UUID()
-    var started: Date = Date()
-    var ended: Date? = nil
-    var symptoms: [String] = []
-}
 struct Journal: Codable, Equatable {
-    var version = 1
+    var version = 2
     var checkIns: [CheckIn] = []
-    var episodes: [Episode] = []
 }
 let moodNames = ["Очень тяжело", "Тяжело", "Нейтрально", "Хорошо", "Очень хорошо"]
 let symptomNames = ["Стресс","Усталость","Напряжение","Дискомфорт","Другое"]
 
+// Fresh, independent public schema: reject unknown fields rather than altering older records.
+struct JournalSchema {
+    static let knownRoot:Set<String> = ["version","checkIns"]
+    static let knownEntry:Set<String> = ["id","time","mood","anxiety","energy","wellbeing","symptoms","note"]
+    static func validate(_ j:Journal)throws{
+        guard j.version==2,j.checkIns.allSatisfy({ entry in
+            (0...4).contains(entry.mood) && [entry.anxiety,entry.energy,entry.wellbeing].allSatisfy{v in v.map{ (0...4).contains($0) } ?? true}
+        }) else{throw CocoaError(.fileReadCorruptFile)}
+    }
+    static func decode(_ data:Data)throws->Journal{
+        guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+            Set(root.keys)==knownRoot,let version=root["version"] as? Int,version==2,
+            let entries=root["checkIns"] as? [[String:Any]],
+            entries.allSatisfy({Set($0.keys).isSubset(of:knownEntry)}) else{throw CocoaError(.fileReadCorruptFile)}
+        let decoded=try JSONDecoder().decode(Journal.self,from:data)
+        try validate(decoded)
+        return decoded
+    }
+    static func checkedFile(_ file:URL)throws{
+        let folder=file.deletingLastPathComponent().standardizedFileURL
+        let canonical=file.standardizedFileURL
+        guard canonical.lastPathComponent=="journal.json",
+              canonical.resolvingSymlinksInPath().path==canonical.path,
+              folder.resolvingSymlinksInPath().path==folder.path,
+              let f=try? canonical.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+              f.isRegularFile==true,f.isSymbolicLink != true,
+              let d=try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+              d.isDirectory==true,d.isSymbolicLink != true else {throw CocoaError(.fileReadNoPermission)}
+    }
+    static func write(_ data:Data,to file:URL)throws {
+        #if os(iOS) || os(watchOS)
+        try data.write(to:file,options:[.atomic,.completeFileProtection])
+        #else
+        try data.write(to:file,options:.atomic)
+        #endif
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+    }
+    static func readFile(_ file:URL)throws->Journal{
+        try checkedFile(file)
+        return try decode(Data(contentsOf:file))
+    }
+}
 final class JournalStore: ObservableObject {
     @Published private(set) var journal = Journal()
     @Published var error: String? = nil
@@ -39,7 +74,7 @@ final class JournalStore: ObservableObject {
     init(folder override: URL? = nil, demo:Bool = false) {
         self.demo = demo
         let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first
-        folder = override ?? (base ?? FileManager.default.temporaryDirectory).appendingPathComponent("MacintoshHealth.LocalJournal",isDirectory:true)
+        folder = override ?? (base ?? FileManager.default.temporaryDirectory).appendingPathComponent("MacintoshHealth.LocalJournalV2",isDirectory:true)
         file=folder.appendingPathComponent("journal.json",isDirectory:false)
         // If a valid private location cannot be found, block persistence instead of falling back to temporary storage.
         if override == nil && base == nil { error="Не удалось определить приватную папку."; blocked=true; return }
@@ -52,12 +87,7 @@ final class JournalStore: ObservableObject {
             try directory.setResourceValues(props)
             #endif
             if FileManager.default.fileExists(atPath:file.path) {
-                let decoded=try JSONDecoder().decode(Journal.self,from:Data(contentsOf:file))
-                guard decoded.version==1 else{throw CocoaError(.fileReadCorruptFile)}
-                guard decoded.checkIns.allSatisfy({ (0...4).contains($0.mood) && [$0.anxiety,$0.energy,$0.wellbeing].allSatisfy { v in v.map{ (0...4).contains($0) } ?? true }}),
-                      decoded.episodes.filter({$0.ended==nil}).count<=1,
-                      decoded.episodes.allSatisfy({e in e.ended.map{$0 >= e.started} ?? true}) else {throw CocoaError(.fileReadCorruptFile)}
-                journal=decoded
+                journal = try JournalSchema.readFile(file)
                 try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
             }
         } catch {blocked=true;self.error="Не удалось открыть журнал. Данные не перезаписываются. Проверьте доступ к локальному хранилищу."}
@@ -65,14 +95,10 @@ final class JournalStore: ObservableObject {
     private func persist(_ next: Journal)->Bool {
         guard !blocked else{ return false }
         do {
+            try JournalSchema.validate(next)
             let enc=JSONEncoder();enc.outputFormatting=[.sortedKeys]
             let data=try enc.encode(next)
-            #if os(iOS) || os(watchOS)
-            try data.write(to:file,options:[.atomic,.completeFileProtection])
-            #else
-            try data.write(to:file,options:.atomic)
-            #endif
-            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+            try JournalSchema.write(data,to:file)
             journal=next;error=nil;return true
         } catch {self.error="Не удалось сохранить. Проверьте локальное хранилище.";return false}
     }
@@ -80,16 +106,8 @@ final class JournalStore: ObservableObject {
         guard (0...4).contains(entry.mood),[entry.anxiety,entry.energy,entry.wellbeing].allSatisfy({ $0.map{(0...4).contains($0)} ?? true }) else{return false}
         var next=journal;next.checkIns.append(entry);return persist(next)
     }
-    @discardableResult func startEpisode(_ symptoms:[String],now:Date=Date())->Bool {
-        guard !journal.episodes.contains(where:{$0.ended==nil}) else{return false}
-        var next=journal;next.episodes.append(Episode(started:now,symptoms:symptoms));return persist(next)
-    }
-    @discardableResult func endEpisode(now:Date=Date())->Bool {
-        guard let i=journal.episodes.lastIndex(where:{$0.ended==nil}),now>=journal.episodes[i].started else{return false}
-        var next=journal;next.episodes[i].ended=now;return persist(next)
-    }
     @discardableResult func remove(id:UUID)->Bool {
-        var next=journal;next.checkIns.removeAll{$0.id==id};next.episodes.removeAll{$0.id==id};return persist(next)
+        var next=journal;next.checkIns.removeAll{$0.id==id};return persist(next)
     }
     @discardableResult func clear()->Bool {
         do{
@@ -217,7 +235,6 @@ struct MainView:View {
     @State private var document:JournalDocument?
     @State private var exporting=false
     #endif
-    var activeEpisode:Episode?{store.journal.episodes.last(where:{$0.ended==nil})}
     var body:some View {
         ScrollView{
             VStack(alignment:.leading,spacing:13){
@@ -260,18 +277,7 @@ struct MainView:View {
                         }.font(.caption)
                     }
                 }
-                RetroPanel(title:"02 / ЭПИЗОД"){
-                    VStack(alignment:.leading,spacing:7){
-                        if let e=activeEpisode{
-                            Text(hidden ? "Эпизод активен":"Начало: "+e.started.formatted(.dateTime.hour().minute())).font(.caption)
-                            Button("Завершить эпизод"){if store.endEpisode(){status="Время завершения сохранено"}}.buttonStyle(.borderedProminent).tint(GraphiteTheme.ink)
-                        }else{
-                            Text("Отметь начало сейчас, конец — когда закончится.").font(.caption)
-                            Button("Начать эпизод"){if store.startEpisode(symptoms.sorted()){status="Начало сохранено"}}.buttonStyle(.bordered)
-                        }
-                    }
-                }
-                RetroPanel(title:"03 / ИСТОРИЯ"){
+                RetroPanel(title:"02 / ИСТОРИЯ"){
                     VStack(alignment:.leading,spacing:9){
                         if hidden{Text("Личные данные скрыты").font(.caption)}
                         else{
@@ -290,18 +296,6 @@ struct MainView:View {
                                             if !metrics.isEmpty{Text(metrics.joined(separator:" · ")).font(.caption)}
                                             if !entry.symptoms.isEmpty{Text(entry.symptoms.joined(separator:", ")).font(.caption)}
                                             if !entry.note.isEmpty{Text(entry.note).font(.caption)}
-                                        }.padding(6).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
-                                    }
-                                    ForEach(store.journal.episodes.sorted{$0.started>$1.started}){episode in
-                                        VStack(alignment:.leading,spacing:2){
-                                            HStack{
-                                                Text("ЭПИЗОД").font(.system(size:11,weight:.bold,design:.monospaced));Spacer()
-                                                Button{deleteID=episode.id;confirmDelete=true}label:{Image(systemName:"trash")}.buttonStyle(.plain).accessibilityLabel("Удалить эпизод")
-                                            }
-                                            Text(episode.started.formatted(date:.abbreviated,time:.shortened)).font(.caption)
-                                            if let end=episode.ended{Text("До "+end.formatted(date:.abbreviated,time:.shortened)+" · "+String(Int(end.timeIntervalSince(episode.started)/60))+" мин").font(.caption)}
-                                            else{Text("Активен").font(.caption)}
-                                            if !episode.symptoms.isEmpty{Text(episode.symptoms.joined(separator:", ")).font(.caption)}
                                         }.padding(6).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
                                     }
                                 }.padding(.top,7)
@@ -383,28 +377,41 @@ struct MacintoshHealthApp:App{
         precondition(first.error==nil)
         let synthetic=CheckIn(mood:2,anxiety:1,energy:3,wellbeing:2,symptoms:["TEST"],note:"SYNTHETIC")
         precondition(first.add(synthetic))
-        let start=Date(timeIntervalSince1970:1_000_000)
-        precondition(first.startEpisode(["TEST"],now:start))
-        precondition(!first.startEpisode([],now:start))
-        precondition(!first.endEpisode(now:start.addingTimeInterval(-1)))
-        precondition(first.endEpisode(now:start.addingTimeInterval(600)))
         let second=JournalStore(folder:folder,demo:true)
         precondition(second.journal.checkIns.count==1 && second.journal.checkIns[0]==synthetic)
-        precondition(second.journal.episodes.count==1 && second.journal.episodes[0].ended==start.addingTimeInterval(600))
-        let exp=try! second.exportData()
+        let fixtureFile=folder.appendingPathComponent("journal.json")
+        let fixture=try! Data(contentsOf:fixtureFile)
+        let ordinary=CheckIn(mood:1,symptoms:[],note:"SYNTHETIC ORDINARY")
+        precondition(second.add(ordinary))
+        let reloaded=JournalStore(folder:folder,demo:true)
+        precondition(reloaded.journal.checkIns==[synthetic,ordinary])
+        precondition(!reloaded.add(CheckIn(mood:99)))
+        let export=try! JSONSerialization.jsonObject(with:reloaded.exportData()) as! [String:Any]
+        precondition(Set(export.keys)==JournalSchema.knownRoot && export["version"] as? Int==2)
+        let entries=try! JSONSerialization.jsonObject(with:JSONEncoder().encode([synthetic,ordinary]))
+        let unknown=try! JSONSerialization.data(withJSONObject:["version":2,"checkIns":entries,"unexpected":"SYNTHETIC UNKNOWN"])
+        try! JournalSchema.write(unknown,to:fixtureFile)
+        let rejected=JournalStore(folder:folder,demo:true)
+        precondition(rejected.error != nil && !rejected.add(ordinary))
+        precondition((try! Data(contentsOf:fixtureFile))==unknown)
+        // Restore only the original synthetic fixture for single-row removal checks.
+        try! JournalSchema.write(fixture,to:fixtureFile)
+        let restored=JournalStore(folder:folder,demo:true)
+        precondition(restored.journal.checkIns==[synthetic])
+        let exp=try! restored.exportData()
         precondition(String(data:exp,encoding:.utf8)!.contains("SYNTHETIC"))
         let attrs=try! FileManager.default.attributesOfItem(atPath:folder.appendingPathComponent("journal.json").path)
         precondition((attrs[.posixPermissions] as? NSNumber)?.intValue==0o600)
-        precondition(second.remove(id:synthetic.id))
-        precondition(second.journal.checkIns.isEmpty)
-        precondition(second.clear())
+        precondition(restored.remove(id:synthetic.id))
+        precondition(restored.journal.checkIns.isEmpty)
+        precondition(restored.clear())
         precondition(!FileManager.default.fileExists(atPath:folder.appendingPathComponent("journal.json").path))
         let bad=folder.appendingPathComponent("journal.json")
         try! Data("CORRUPT TEST".utf8).write(to:bad)
         let corrupt=JournalStore(folder:folder,demo:true)
         precondition(corrupt.error != nil && !corrupt.add(synthetic))
         precondition(String(data:try! Data(contentsOf:bad),encoding:.utf8)=="CORRUPT TEST")
-        print("PASS — synthetic check-in, interval, validation, reload, JSON export, permissions 0600, delete row/all, corrupt data protection; no real records touched.")
+        print("PASS — synthetic ordinary check-ins and notes, exact reload and export, validation, unknown schema rejected without overwrite, permissions 0600, row/all deletion, corrupt data protection; no real records touched.")
     }
     #endif
 }

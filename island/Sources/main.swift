@@ -321,7 +321,7 @@ struct OptimizationMetrics {
 }
 
 struct LocalIslandEvent: Identifiable { let id=UUID(); let when:Date; let text:String }
-enum LiveActivity { case event,timer,tracker,music,idle }
+enum LiveActivity { case event,timer,music,idle }
 enum QuickAction {case wb,health,studio,monitor,systemCare}
 enum QuickAppLocation {
     static func root(documents: URL?, islandBundle: URL) -> URL? {
@@ -343,9 +343,11 @@ final class IslandState: ObservableObject {
     @Published var now = Date()
     @Published var battery = PowerStatus.sample()
     @Published var expanded = false
+    @Published var notchAttached=false
     @Published var sideClock = true {
         didSet { preferences?.set(sideClock, forKey: "showSideClock") }
     }
+    @Published var menuClockStatus="Часы в меню: ожидание"
     @Published var menuClock = true {
         didSet { preferences?.set(menuClock, forKey:"showPixelMenuClock") }
     }
@@ -355,14 +357,10 @@ final class IslandState: ObservableObject {
     private let preferences: UserDefaults?
     @Published var pinned = false
     @Published var focusDeadline: Date?
-    // Manual, session-only tracker. No external delivery lookup or location.
-    @Published var showTracker = false {
-        didSet { if showTracker {showOptimization=false;showHistory=false} }
-    }
     @Published var showOptimization=false {
-        didSet { if showOptimization { showTracker=false;showHistory=false;metrics=OptimizationMetrics.sample();lastMetrics=Date() } }
+        didSet { if showOptimization { showHistory=false;metrics=OptimizationMetrics.sample();lastMetrics=Date() } }
     }
-    @Published var showHistory=false { didSet {if showHistory {showTracker=false;showOptimization=false}} }
+    @Published var showHistory=false { didSet {if showHistory {showOptimization=false}} }
     @Published private(set) var history:[LocalIslandEvent]=[]
     @Published var metrics:OptimizationMetrics? = nil
     private var lastMetrics=Date.distantPast
@@ -371,11 +369,6 @@ final class IslandState: ObservableObject {
     private var eventToken=0
     @Published var output=OutputAudio(device:nil,name:"Звуковой выход",volume:nil,adjustable:false)
     @Published var volumeDraft:Double=0.5
-    @Published var trackerTitle = ""
-    @Published var trackerStage = ""
-    @Published var trackerProgress: Double = 0
-    @Published var trackerMinutes: Int = 30
-    @Published var trackerDeadline: Date?
     @Published var network: NetworkState = .unknown
     @Published var music = MusicReading(availability:.off)
     @Published var seekDraft:Double=0
@@ -383,13 +376,24 @@ final class IslandState: ObservableObject {
     @Published private(set) var commandPending=false
     private var seekSnapshot:MusicReading?
     private var musicObservedAt=Date()
+    @Published private(set) var rhythmEnabled=false
+    @Published private(set) var rhythmOn=false
+    @Published private(set) var rhythmLevel:Double=0
+    @Published private(set) var rhythmSignal=false
+    @Published private(set) var rhythmHistory=RetroEnergyHistory()
+    @Published private(set) var rhythmStatus="Выключено"
+    private var rhythmController:Any?
+    private var rhythmScalar:RhythmScalar?
+    private var rhythmTimer:Timer?
+    private var rhythmGeneration=0
+    private var rhythmConsentRemembered=false
     @Published var showMusic = false {
         didSet {
             musicGeneration += 1
             musicDenied = false
             lastMusicSample = .distantPast
             if showMusic { music = MusicReading(availability:.waiting); refreshMusic() }
-            else { music = MusicReading(availability:.off); cancelSeek() }
+            else { music = MusicReading(availability:.off); cancelSeek(); stopRhythm() }
         }
     }
     private var musicGeneration = 0
@@ -410,15 +414,23 @@ final class IslandState: ObservableObject {
         self.sideClock = preferences?.object(forKey: "showSideClock") as? Bool ?? true
         self.allSpaces = preferences?.object(forKey: "showAllSpaces") as? Bool ?? true
         self.menuClock = preferences?.object(forKey: "showPixelMenuClock") as? Bool ?? true
+        // Restore only a preference saved after explicit enable AND actual signal.
+        self.rhythmConsentRemembered=preferences?.bool(forKey:"autoMusicRhythmConsent") ?? false
+        if rhythmConsentRemembered {
+            self.rhythmEnabled=true
+            self.showMusic=true
+            self.music=MusicReading(availability:.waiting)
+            self.rhythmStatus="Авто · ожидание Музыки"
+        }
         if startClock {
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 guard let self else { return }
-                let oldFocus=self.focusRunning, oldTracker=self.trackerRunning
+                let oldFocus=self.focusRunning
                 self.now = Date()
                 if oldFocus && !self.focusRunning {self.signal("Таймер завершён")}
-                if oldTracker && !self.trackerRunning {self.signal("Отсчёт завершён")}
+                if self.rhythmEnabled {self.checkRhythm()}
                 if self.expanded && self.showOptimization && self.now.timeIntervalSince(self.lastMetrics)>=10 {self.lastMetrics=self.now;self.metrics=OptimizationMetrics.sample()}
-                if self.showMusic && self.now.timeIntervalSince(self.lastMusicSample) >= (self.expanded ? 2 : 4) {
+                if self.showMusic && self.now.timeIntervalSince(self.lastMusicSample) >= ((self.expanded || self.rhythmEnabled) ? 2 : 4) {
                     self.refreshMusic()
                 }
                 if self.now.timeIntervalSince(self.lastPowerSample) >= 30 {
@@ -439,7 +451,86 @@ final class IslandState: ObservableObject {
             pathMonitor = monitor
         }
     }
-    deinit { timer?.invalidate(); expandWork?.cancel(); collapseWork?.cancel(); pathMonitor?.cancel() }
+    deinit { timer?.invalidate(); expandWork?.cancel(); collapseWork?.cancel(); pathMonitor?.cancel(); rhythmTimer?.invalidate() }
+    func setRhythm(_ on:Bool) {
+        if !on {stopRhythm();return}
+        guard showMusic else{rhythmStatus="Сначала включите показ музыки";return}
+        guard #available(macOS 14.2,*) else{rhythmStatus="Требуется macOS 14.2+";return}
+        rhythmEnabled=true;rhythmStatus="Ожидание воспроизведения"
+        checkRhythm()
+    }
+    private func startRhythm(){
+        guard rhythmEnabled,showMusic,music.playing,!rhythmOn else{return}
+        guard #available(macOS 14.2,*) else{return}
+        let coordinator=(rhythmController as? MusicRhythmCoordinator) ?? MusicRhythmCoordinator()
+        rhythmController=coordinator
+        rhythmGeneration+=1;let generation=rhythmGeneration
+        rhythmOn=true;rhythmStatus="Ожидание системного разрешения"
+        coordinator.request(true){[weak self] success,scalar in
+            guard let self,self.rhythmOn,self.rhythmGeneration==generation else{return}
+            guard success,let scalar else{self.stopRhythm();self.rhythmStatus="Нет доступа или формат недоступен";return}
+            self.rhythmScalar=scalar;self.rhythmStatus="Нет сигнала"
+            self.rhythmTimer?.invalidate()
+            let t=Timer(timeInterval:0.1,repeats:true){[weak self] _ in
+                guard let self,self.rhythmOn else{return}
+                let pair=scalar.snapshot(now:CACurrentMediaTime())
+                self.rhythmLevel=pair.0
+                if self.rhythmSignal != pair.1 {self.rhythmSignal=pair.1}
+                if pair.1 {
+                    self.rhythmHistory.append(pair.0)
+                } else if !self.rhythmHistory.values.isEmpty {
+                    self.rhythmHistory.clear()
+                }
+                let status=pair.1 ? "Реакция на энергию сигнала" : "Нет сигнала"
+                if status != self.rhythmStatus {self.rhythmStatus=status}
+                if pair.1,!self.rhythmConsentRemembered {
+                    self.rhythmConsentRemembered=true
+                    self.preferences?.set(true,forKey:"autoMusicRhythmConsent")
+                }
+            }
+            RunLoop.main.add(t,forMode:.common);self.rhythmTimer=t
+        }
+    }
+    func stopRhythm(){
+        rhythmEnabled=false
+        rhythmConsentRemembered=false
+        preferences?.set(false,forKey:"autoMusicRhythmConsent")
+        suspendRhythm()
+        rhythmStatus="Выключено"
+    }
+    func pauseRhythmForQuit(){
+        suspendRhythm()
+    }
+    private func suspendRhythm(){
+        rhythmGeneration+=1;rhythmOn=false;rhythmLevel=0;rhythmSignal=false;rhythmHistory.clear()
+        rhythmTimer?.invalidate();rhythmTimer=nil;rhythmScalar=nil
+        if #available(macOS 14.2,*),let coordinator=rhythmController as? MusicRhythmCoordinator {coordinator.request(false){_,_ in}}
+    }
+    private func checkRhythm(){
+        guard rhythmEnabled else{return}
+        // Pause/exit does not revoke the explicitly armed option; no audio lease
+        // exists while Music is idle or closed. Denial or error clears consent.
+        let sourceAvailable=showMusic && music.availability != .denied && music.availability != .unavailable && music.availability != .off
+        switch RhythmActivationPolicy.action(enabled:rhythmEnabled,sourceAvailable:sourceAvailable,playing:music.playing,active:rhythmOn) {
+        case .disable:
+            stopRhythm();rhythmStatus="Музыка недоступна";return
+        case .suspend:
+            suspendRhythm();rhythmStatus="Ожидание воспроизведения";return
+        case .start:
+            startRhythm();return
+        case .idle:return
+        case .validate:
+            if rhythmScalar != nil,#available(macOS 14.2,*),let coordinator=rhythmController as? MusicRhythmCoordinator {
+                let generation=rhythmGeneration
+                coordinator.validate{[weak self] _ in
+                    guard let self,self.rhythmGeneration==generation else{return}
+                    self.suspendRhythm()
+                    self.music=MusicReading(availability:.notRunning)
+                    self.rhythmStatus="Авто · ожидание Музыки"
+                }
+            }
+        }
+    }
     func signal(_ text:String) {
         if history.first?.text != text || Date().timeIntervalSince(history.first?.when ?? .distantPast)>1 {
             history.insert(LocalIslandEvent(when:Date(),text:text),at:0)
@@ -591,17 +682,6 @@ final class IslandState: ObservableObject {
         pinned = false
         expanded = false
     }
-    var trackerSeconds: Int {
-        guard let trackerDeadline else { return trackerMinutes*60 }
-        return max(0,Int(ceil(trackerDeadline.timeIntervalSince(now))))
-    }
-    var trackerRunning: Bool { trackerDeadline != nil && trackerSeconds > 0 }
-    var trackerText: String { String(format:"%02d:%02d:%02d",trackerSeconds/3600,(trackerSeconds/60)%60,trackerSeconds%60) }
-    func toggleTrackerCountdown() {
-        now = Date()
-        if trackerRunning { trackerDeadline = nil;signal("Отсчёт остановлен") }
-        else { trackerDeadline = now.addingTimeInterval(Double(trackerMinutes*60));signal("Отсчёт запущен") }
-    }
     var focusSeconds: Int {
         guard let focusDeadline else { return 300 }
         return max(0, Int(ceil(focusDeadline.timeIntervalSince(now))))
@@ -617,14 +697,12 @@ final class IslandState: ObservableObject {
     var liveActivity:LiveActivity {
         if !eventText.isEmpty {return .event}
         if focusRunning {return .timer}
-        if trackerRunning || (!trackerTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && trackerProgress<100) {return .tracker}
         if music.playing {return .music}
         return .idle
     }
     var liveProgress:Double? {
         switch liveActivity {
         case .timer:return max(0,min(1,focusProgress))
-        case .tracker:return max(0,min(1,trackerRunning ? 1-Double(trackerSeconds)/Double(max(1,trackerMinutes*60)) : trackerProgress/100))
         case .music:guard let duration=music.duration,duration>0 else{return nil};return min(1,currentMusicPosition/Double(duration))
         default:return nil
         }
@@ -633,7 +711,6 @@ final class IslandState: ObservableObject {
         switch liveActivity {
         case .event:return eventText
         case .timer:return focusText
-        case .tracker:return trackerRunning ? trackerText : trackerTitle
         case .music:return music.name
         case .idle:return time()
         }
@@ -642,7 +719,6 @@ final class IslandState: ObservableObject {
         switch liveActivity {
         case .event:return "sparkle"
         case .timer:return "timer"
-        case .tracker:return "checklist"
         case .music:return "music.note"
         case .idle:return "clock"
         }
@@ -732,29 +808,119 @@ struct WeekStrip: View {
         }
     }
 }
+// Bounded scalar history only: no audio samples, frequencies, or BPM.
+// Older values occupy the left; newest genuine energy occupies the right.
+struct RetroEnergyHistory:Equatable {
+    static let count=21
+    private(set) var values:[Double]=[]
+    static func clamp(_ value:Double)->Double {value.isFinite ? max(0,min(1,value)):0}
+    mutating func append(_ value:Double){
+        values.append(Self.clamp(value))
+        if values.count>Self.count {values.removeFirst(values.count-Self.count)}
+    }
+    mutating func clear(){values.removeAll(keepingCapacity:true)}
+    var padded:[Double] {Array(repeating:0,count:max(0,Self.count-values.count))+values}
+    static func height(_ value:Double)->CGFloat {
+        let v=clamp(value)
+        guard v>0.015 else{return 0}
+        return CGFloat(max(1,Int((v*7).rounded()))*2)
+    }
+}
+struct RetroEnergyBars:View {
+    let history:RetroEnergyHistory
+    let reduceMotion:Bool
+    var body:some View {
+        HStack(alignment:.center,spacing:3) {
+            ForEach(Array(history.padded.enumerated()),id:\.offset){item in
+                let h=RetroEnergyHistory.height(item.element)
+                ZStack {
+                    if h>0 {
+                        Rectangle().fill(Color.black.opacity(0.9)).frame(width:4,height:h+1)
+                        Rectangle().fill(silver).frame(width:2,height:h)
+                    }
+                }.frame(width:4,height:15)
+            }
+        }.frame(width:142,height:15)
+         .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:history)
+         .accessibilityLabel("Пиксельный индикатор недавней энергии сигнала Музыки")
+    }
+}
+struct IslandShell:Shape {
+    var attached:Bool
+    var expanded:Bool
+    func path(in rect:CGRect)->Path {
+        let radius=min(CGFloat(expanded ? 24:20),rect.width/2,rect.height/2)
+        guard attached else{return Path(roundedRect:rect,cornerSize:CGSize(width:radius,height:radius))}
+        // A small upper radius allows a visually continuous black join at the
+        // physical notch's safe lower edge, with rounded lower corners.
+        let top=min(CGFloat(4),radius)
+        var p=Path()
+        p.move(to:CGPoint(x:rect.minX+top,y:rect.minY))
+        p.addLine(to:CGPoint(x:rect.maxX-top,y:rect.minY))
+        p.addQuadCurve(to:CGPoint(x:rect.maxX,y:rect.minY+top),control:CGPoint(x:rect.maxX,y:rect.minY))
+        p.addLine(to:CGPoint(x:rect.maxX,y:rect.maxY-radius))
+        p.addQuadCurve(to:CGPoint(x:rect.maxX-radius,y:rect.maxY),control:CGPoint(x:rect.maxX,y:rect.maxY))
+        p.addLine(to:CGPoint(x:rect.minX+radius,y:rect.maxY))
+        p.addQuadCurve(to:CGPoint(x:rect.minX,y:rect.maxY-radius),control:CGPoint(x:rect.minX,y:rect.maxY))
+        p.addLine(to:CGPoint(x:rect.minX,y:rect.minY+top))
+        p.addQuadCurve(to:CGPoint(x:rect.minX+top,y:rect.minY),control:CGPoint(x:rect.minX,y:rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
 struct IslandView: View {
     @ObservedObject var state: IslandState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
+        VStack(spacing:0) {
+            capsule
+            if state.rhythmSignal {
+                RetroEnergyBars(history:state.rhythmHistory,reduceMotion:reduceMotion)
+                    .padding(.top,2).padding(.bottom,1)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+         .animation(reduceMotion ? nil : .easeInOut(duration:0.30),value:state.rhythmSignal)
+         .onHover {state.hover($0)}
+    }
+    @ViewBuilder private var capsule:some View {
+        if state.notchAttached && !state.expanded && state.liveActivity == .idle {
+            Button(action:state.togglePin) {
+                HStack(spacing:5) {
+                    PixelFace().frame(width:13,height:13)
+                    Image(systemName:"chevron.down").font(.system(size:8,weight:.semibold))
+                }.foregroundStyle(silver)
+                 .frame(maxWidth:.infinity,maxHeight:.infinity)
+                 .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+             .help("Раскрыть Macintosh Island")
+             .accessibilityLabel("Раскрыть Macintosh Island, "+state.time())
+             .background(Color.black,in:IslandShell(attached:true,expanded:false))
+             .clipShape(IslandShell(attached:true,expanded:false))
+        } else {
         VStack(spacing: 9) {
             HStack(spacing: 9) {
                 PixelFace().frame(width: 20, height: 19)
-                    .scaleEffect(reduceMotion ? 1 : (state.eventPulse ? 1.08 : (state.music.playing && Int(state.now.timeIntervalSince1970)%2==0 ? 1.02:1)))
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.36),value:state.eventPulse)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.55),value:state.now)
+                    .scaleEffect(reduceMotion ? 1 : (state.eventPulse ? 1.08 : 1))
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.42),value:state.eventPulse)
                 Button(action: state.togglePin) {
                     HStack(spacing: 5) {
                         if !state.expanded && state.liveActivity != .idle {
-                            Image(systemName:state.activityIcon).font(.system(size:10))
-                            Text(state.activityLabel).font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth:145,alignment:.leading)
+                            Image(systemName:state.activityIcon).font(.system(size:12))
+                            if state.liveActivity == .music || state.liveActivity == .timer {
+                                Text(state.activityLabel).font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth:128,alignment:.leading)
+                            } else {
+                                Text(state.time()).font(.system(size:12,weight:.semibold,design:.monospaced)).monospacedDigit()
+                            }
                         } else {
                             Text(state.time()).font(.system(size:15,weight:.bold,design:.monospaced)).monospacedDigit()
                         }
                         if state.expanded { Text(state.shortDate()).font(.system(size: 10, weight: .medium, design:.monospaced)).foregroundStyle(ash) }
                     }
                 }.buttonStyle(.plain)
-                 .accessibilityLabel(state.pinned ? "Открепить панель" : "Закрепить открытую панель")
-                 .help("Нажмите, чтобы закрепить / открепить")
+                 .accessibilityLabel((state.pinned ? "Открепить панель" : "Раскрыть панель") + (state.liveActivity == .idle ? "" : ": "+state.activityLabel))
+                 .help(state.liveActivity == .idle ? "Нажмите, чтобы раскрыть / открепить" : state.activityLabel+" · Нажмите для подробностей")
                 Spacer(minLength: 2)
                 TinyBattery(power: state.battery)
                 Button { state.expanded ? state.collapse() : state.togglePin() } label: {
@@ -763,9 +929,11 @@ struct IslandView: View {
                         .frame(width: 19, height: 19)
                 }.buttonStyle(.plain).help(state.expanded ? "Свернуть" : "Раскрыть")
                  .accessibilityLabel(state.expanded ? "Свернуть панель" : "Раскрыть панель")
-                Button(action: state.quit) {
-                    Image(systemName:"xmark").font(.system(size: 10, weight:.semibold)).frame(width: 19,height:19)
-                }.buttonStyle(.plain).help("Закрыть Macintosh Island").accessibilityLabel("Закрыть приложение")
+                if state.expanded {
+                    Button(action: state.quit) {
+                        Image(systemName:"xmark").font(.system(size: 10, weight:.semibold)).frame(width: 19,height:19)
+                    }.buttonStyle(.plain).help("Закрыть Macintosh Island").accessibilityLabel("Закрыть приложение")
+                }
             }
             .frame(height: 22)
             if !state.expanded,let progress=state.liveProgress {
@@ -788,11 +956,17 @@ struct IslandView: View {
                 if !state.eventText.isEmpty {
                     Text(state.eventText).font(.system(size:9,weight:.semibold,design:.monospaced)).frame(maxWidth:.infinity,alignment:.leading).padding(5).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
                 }
-                Toggle("История локальных событий",isOn:$state.showHistory).font(.system(size:10,design:.monospaced)).toggleStyle(.switch).controlSize(.mini)
-                Toggle("Оптимизация (только показатели)",isOn:$state.showOptimization).font(.system(size:10,design:.monospaced)).toggleStyle(.switch).controlSize(.mini)
-                Toggle("Ручное отслеживание", isOn: $state.showTracker).font(.system(size: 10, design:.monospaced))
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .help("Локальная карточка: вы сами задаёте этап и время. Нет подключения к службам доставки.")
+                HStack(spacing:8) {
+                    Button {state.showHistory.toggle()} label:{Label("События",systemImage:state.showHistory ? "clock.arrow.circlepath" : "clock")}
+                        .help("История внутренних событий Island").accessibilityLabel("История локальных событий")
+                    Button {state.showOptimization.toggle()} label:{Label("Система",systemImage:"waveform.path.ecg")}
+                        .help("Оптимизация: только локальные показатели").accessibilityLabel("Системные показатели")
+                    Spacer()
+                    if state.showHistory || state.showOptimization {
+                        Button {state.showHistory=false;state.showOptimization=false} label:{Image(systemName:"arrow.uturn.left")}
+                            .help("На главную").accessibilityLabel("На главную")
+                    }
+                }.font(.system(size:10,design:.monospaced)).controlSize(.small)
                 if state.showHistory {
                     VStack(alignment:.leading,spacing:5) {
                         Text("СОБЫТИЯ ТОЛЬКО ЭТОГО ПРИЛОЖЕНИЯ").font(.system(size:8,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
@@ -815,26 +989,10 @@ struct IslandView: View {
                             Button("Настройки") {OptimizationMetrics.open("com.apple.systempreferences")}
                         }.controlSize(.small)
                     }.font(.system(size:10,design:.monospaced)).padding(8).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
-                } else if state.showTracker {
-                    VStack(alignment:.leading,spacing:6) {
-                        Text("РУЧНОЙ РЕЖИМ · БЕЗ ИНТЕГРАЦИЙ").font(.system(size:8,weight:.medium,design:.monospaced)).foregroundStyle(ash)
-                        TextField("Название задачи / заказа",text:$state.trackerTitle).textFieldStyle(.roundedBorder).font(.system(size:11,design:.monospaced)).accessibilityLabel("Название")
-                        TextField("Текущий этап (введите сами)",text:$state.trackerStage).textFieldStyle(.roundedBorder).font(.system(size:11,design:.monospaced)).accessibilityLabel("Этап").onSubmit {state.signal("Этап обновлён") }
-                        HStack(spacing:8) {
-                            Text("\(Int(state.trackerProgress.rounded()))%").font(.system(size:11,weight:.semibold,design:.monospaced)).frame(width:33)
-                            Slider(value:$state.trackerProgress,in:0...100,step:5,onEditingChanged:{ editing in if !editing {state.signal("Прогресс обновлён")} }).tint(silver).accessibilityLabel("Ручной прогресс")
-                        }
-                        Stepper("Минут: \(state.trackerMinutes)",value:$state.trackerMinutes,in:5...1440,step:5).font(.system(size:10,design:.monospaced)).disabled(state.trackerRunning)
-                        HStack {
-                            Text(state.trackerText).font(.system(size:15,weight:.semibold,design:.monospaced)).monospacedDigit()
-                            Spacer()
-                            Button(state.trackerRunning ? "Сброс" : "Отсчёт") { state.toggleTrackerCountdown() }.buttonStyle(.bordered).controlSize(.small).font(.system(size:10,design:.monospaced))
-                        }
-                    }.padding(7).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
                 } else {
                 WeekStrip(state: state)
                 HStack(spacing: 8) {
-                    Text("ТАЙМЕР").font(.system(size: 9, weight:.medium, design:.monospaced)).foregroundStyle(ash)
+                    Image(systemName:"timer").font(.system(size:12)).foregroundStyle(ash).accessibilityLabel("Таймер")
                     Text(state.focusText).font(.system(size: 13, weight:.semibold, design:.monospaced)).monospacedDigit()
                     ProgressView(value: state.focusProgress).progressViewStyle(.linear).tint(silver).frame(maxWidth:.infinity)
                     Button(state.focusRunning ? "Стоп" : "Пуск") { state.toggleFocus() }
@@ -889,17 +1047,29 @@ struct IslandView: View {
                             }
                         }
                         Button("Настройки звука") {OutputAudio.openSoundSettings()}.buttonStyle(.plain).font(.system(size:9,design:.monospaced)).help("Системные настройки → Звук")
-                        Text("Пульсация статуса, не анализ такта").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
+                        if #available(macOS 14.2,*) {
+                            Toggle("Ритм музыки",isOn:Binding(get:{state.rhythmEnabled},set:{state.setRhythm($0)})).toggleStyle(.switch).controlSize(.mini)
+                                .help("Разрешите анализ только реального воспроизведения Музыки; пауза отключает захват, возобновление включает. После первого доступного сигнала настройка запоминается. Требуется отдельное разрешение macOS; записи нет. Выключите здесь в любой момент.")
+                            HStack {
+                                if state.rhythmEnabled || state.rhythmStatus != "Выключено" {
+                                    Text(state.rhythmStatus).font(.system(size:9,design:.monospaced)).foregroundStyle(ash)
+                                }
+                                Spacer()
+                                if state.rhythmOn {ProgressView(value:state.rhythmLevel).tint(silver).frame(width:55).accessibilityLabel("Энергия сигнала")}
+                            }
+                        }
+
                     }.padding(7).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
                 }
                 }
                 HStack(spacing:6) {
-                    Button("WB") {state.openQuick(.wb)}.help("Открыть личный кабинет WB")
-                    Button("Health") {state.openQuick(.health)}.help("Открыть Macintosh Health, не читать записи")
-                    Button("Studio") {state.openQuick(.studio)}.help("Открыть Macintosh Studio")
-                    Button("Мониторинг") {state.openQuick(.monitor)}.help("Открыть Мониторинг системы")
-                    Button("System Care") {state.openQuick(.systemCare)}.help("Открыть Macintosh System Care — локальная диагностика")
+                    Button {state.openQuick(.wb)} label:{Image(systemName:"bag")}.help("Личный кабинет WB").accessibilityLabel("WB")
+                    Button {state.openQuick(.health)} label:{Image(systemName:"heart")}.help("Открыть Macintosh Health, не читать записи").accessibilityLabel("Macintosh Health")
+                    Button {state.openQuick(.studio)} label:{Image(systemName:"paintbrush")}.help("Открыть Macintosh Studio").accessibilityLabel("Macintosh Studio")
+                    Button {state.openQuick(.monitor)} label:{Image(systemName:"waveform.path.ecg")}.help("Мониторинг системы").accessibilityLabel("Мониторинг системы")
+                    Button {state.openQuick(.systemCare)} label:{Image(systemName:"wrench.and.screwdriver")}.help("Macintosh System Care — локальная диагностика").accessibilityLabel("Macintosh System Care")
                 }.font(.system(size:9,design:.monospaced)).controlSize(.mini)
+                Toggle("Пиксельные часы в меню",isOn:$state.menuClock).font(.system(size:10,design:.monospaced)).toggleStyle(.switch).controlSize(.mini).help(state.menuClockStatus)
                 Toggle("Часы справа", isOn: $state.sideClock).font(.system(size: 10, design:.monospaced))
                     .toggleStyle(.switch).controlSize(.mini)
                 Toggle("На всех рабочих столах", isOn: $state.allSpaces).font(.system(size: 10, design:.monospaced))
@@ -910,11 +1080,11 @@ struct IslandView: View {
         .padding(.horizontal, 12).padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight:.infinity, alignment:.top)
         .foregroundStyle(silver)
-        .background(graphite, in: RoundedRectangle(cornerRadius: state.expanded ? 24 : 20))
-        .overlay(RoundedRectangle(cornerRadius: state.expanded ? 17 : 22).stroke(ash.opacity(0.38), lineWidth: 1))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: state.expanded)
-        .clipShape(RoundedRectangle(cornerRadius: state.expanded ? 24 : 20))
-        .onHover { state.hover($0) }
+        .background(state.notchAttached ? Color.black:graphite,in:IslandShell(attached:state.notchAttached,expanded:state.expanded))
+        .overlay(IslandShell(attached:state.notchAttached,expanded:state.expanded).stroke(ash.opacity(state.notchAttached ? 0.10:0.38),lineWidth:1))
+        .animation(reduceMotion ? nil : .easeInOut(duration:0.42),value:state.expanded)
+        .clipShape(IslandShell(attached:state.notchAttached,expanded:state.expanded))
+        }
     }
 }
 
@@ -937,15 +1107,47 @@ struct SideClockView: View {
          .overlay(RoundedRectangle(cornerRadius:8).stroke(ash.opacity(0.35),lineWidth:1))
     }
 }
+enum NotchAnchor {
+    // NSScreen gives unobscured auxiliary areas on the left and right of notch.
+    // Their central gap defines the anchor; no access to the menu bar itself.
+    static func gap(frame:CGRect,topInset:CGFloat,left:CGRect,right:CGRect)->CGRect? {
+        guard topInset>0,!left.isEmpty,!right.isEmpty,
+              left.maxY>=frame.maxY-topInset,right.maxY>=frame.maxY-topInset,
+              left.maxX>=frame.minX,right.minX<=frame.maxX,
+              right.minX-left.maxX>=20,right.minX-left.maxX<frame.width*0.60 else{return nil}
+        let center=(left.maxX+right.minX)/2
+        guard center.isFinite,center>frame.minX,center<frame.maxX else{return nil}
+        return CGRect(x:left.maxX,y:frame.maxY-topInset,width:right.minX-left.maxX,height:topInset)
+    }
+    static func center(frame:CGRect,topInset:CGFloat,left:CGRect,right:CGRect)->CGFloat? {
+        gap(frame:frame,topInset:topInset,left:left,right:right)?.midX
+    }
+    // A small click-through seam, only inside the documented horizontal gap.
+    // No blanket menu-bar overlay or input interception.
+    static func bridge(gap:CGRect?,island:CGRect)->CGRect? {
+        guard let gap,!gap.isEmpty,abs(gap.midX-island.midX)<1 else{return nil}
+        let width=min(gap.width-2,island.width-8)
+        let bottom=island.maxY-2
+        let top=gap.maxY
+        guard width>0,top>bottom,bottom>=gap.minY-8,top-bottom<=gap.height+8 else{return nil}
+        return CGRect(x:gap.midX-width/2,y:bottom,width:width,height:top-bottom)
+    }
+}
 struct IslandGeometry {
-    static func frames(visible: CGRect, frame: CGRect, menuSafeTop: CGFloat, expanded: Bool, musicOn:Bool = false, mediaPlaying:Bool = false, trackerOn:Bool = false, optimizationOn:Bool = false, eventOn:Bool = false, activityOn:Bool = false, historyOn:Bool = false, progressOn:Bool = false) -> (island: CGRect, clock: CGRect, sideFits: Bool) {
-        let safeTop = min(visible.maxY,frame.maxY-menuSafeTop)-8
-        let desiredW: CGFloat = expanded ? 390 : ((mediaPlaying || eventOn || activityOn) ? 320 : 242)
-        let w = min(desiredW, max(180, visible.width-20))
-        let wantedH:CGFloat = expanded ? (historyOn ? 370 : (optimizationOn ? 390 : (trackerOn ? 425 : (musicOn ? 595 : 365)))) : (progressOn ? 48 : (eventOn ? 44 : 40))
+    static func frames(visible: CGRect, frame: CGRect, menuSafeTop: CGFloat, expanded: Bool, musicOn:Bool = false, mediaPlaying:Bool = false, optimizationOn:Bool = false, eventOn:Bool = false, activityOn:Bool = false, historyOn:Bool = false, progressOn:Bool = false,pulse:CGFloat=0,waveVisible:Bool=false,notchCenter:CGFloat?=nil) -> (island: CGRect, clock: CGRect, sideFits: Bool) {
+        let attached=notchCenter.map{$0.isFinite && $0>=visible.minX && $0<=visible.maxX} ?? false
+        let topLimit=min(visible.maxY,frame.maxY-menuSafeTop)
+        let safeTop=topLimit-(attached ? 0:8)
+        let center=attached ? (notchCenter ?? visible.midX):visible.midX
+        let livePulse=expanded ? 0:max(0,min(1,pulse.isFinite ? pulse : 0))
+        let tucked=attached && !expanded && !mediaPlaying && !eventOn && !activityOn && !progressOn && !waveVisible
+        let desiredW:CGFloat = expanded ? 390 : (tucked ? 180 : (((mediaPlaying || eventOn || activityOn) ? 320 : 242)+14*livePulse))
+        let w = min(desiredW, max(180,visible.width-20))
+        let capsuleH:CGFloat = expanded ? (historyOn ? 370 : (optimizationOn ? 390 : (musicOn ? 595 : 365))) : (tucked ? 26 : ((progressOn ? 48 : (eventOn ? 44 : 40))+4*livePulse))
+        let wantedH=capsuleH+(waveVisible ? 18:0)
         let h=min(wantedH,max(40,visible.height-20))
-        let island = CGRect(x:max(visible.minX+6, min(visible.midX-w/2,visible.maxX-w-6)), y:safeTop-h, width:w,height:h)
-        let clock = CGRect(x:visible.maxX-112-8, y:safeTop-45,width:112,height:45)
+        let island = CGRect(x:max(visible.minX+6, min(center-w/2,visible.maxX-w-6)), y:safeTop-h, width:w,height:h)
+        let clock = CGRect(x:visible.maxX-112-8, y:topLimit-8-45,width:112,height:45)
         return (island,clock,clock.minX >= island.maxX+12)
     }
 }
@@ -973,38 +1175,45 @@ enum PixelMenuClock {
     private static let formatter:DateFormatter={
         let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX")
         f.calendar=Calendar(identifier:.gregorian);f.timeZone = .autoupdatingCurrent
-        f.dateFormat="dd.MM HH:mm:ss";return f
+        f.dateFormat="HH:mm:ss";return f
     }()
     static func label(_ date:Date)->String {formatter.string(from:date)}
     static func columns(_ label:String)->Int {
         max(0,label.reduce(0){$0+(glyphs[$1]?.first?.count ?? 3)+1}-1)
     }
     static func image(_ label:String)->NSImage {
-        let scale:CGFloat=1.5
-        let width=CGFloat(columns(label))*scale+3
-        let result=NSImage(size:NSSize(width:width,height:16),flipped:false) { _ in
-            NSColor.black.setFill()
-            var column:CGFloat=1.5
-            for character in label {
-                if let bitmap=glyphs[character] {
-                    for (r,line) in bitmap.enumerated() {
-                        for (c,pixel) in line.enumerated() where pixel=="1" {
-                            NSBezierPath(rect:NSRect(x:column+CGFloat(c)*scale,y:3+CGFloat(6-r)*scale,width:scale,height:scale)).fill()
-                        }
+        // Explicit 2x RGBA bitmap, no lazy drawing or text rendering.
+        let pixel=3, width=columns(label)*pixel+6,height=32
+        guard let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bitmapFormat:[],bytesPerRow:width*4,bitsPerPixel:32),let data=rep.bitmapData else{return NSImage(size:NSSize(width:width/2,height:16))}
+        data.initialize(repeating:0,count:rep.bytesPerRow*height)
+        var column=3
+        for character in label {
+            if let bitmap=glyphs[character] {
+                for (r,line) in bitmap.enumerated() {
+                    for (c,value) in line.enumerated() where value=="1" {
+                        for y in 0..<pixel {for x in 0..<pixel {
+                            let row=(5+r*pixel+y)*rep.bytesPerRow
+                            let col=(column+c*pixel+x)*4
+                            let offset=row+col
+                            data[offset+3]=255
+                        }}
                     }
-                    column += CGFloat((bitmap.first?.count ?? 3)+1)*scale
-                } else {column += 4*scale}
-            }
-            return true
+                }
+                column += ((bitmap.first?.count ?? 3)+1)*pixel
+            } else {column += 4*pixel}
         }
-        result.isTemplate=true
-        return result
+        let size=NSSize(width:CGFloat(width)/2,height:16)
+        rep.size=size
+        let image=NSImage(size:size)
+        image.addRepresentation(rep);image.isTemplate=true
+        return image
     }
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let state = IslandState()
     private var island: FloatingPanel?
     private var clock: FloatingPanel?
+    private var notchBridge:NSPanel?
     private var cancellables = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
     private var workspaceObserver: NSObjectProtocol?
@@ -1015,6 +1224,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clocksMenuItem: NSMenuItem?
     private var spacesMenuItem: NSMenuItem?
     private var panelVisible = true
+    private var scheduledLayout:DispatchWorkItem?
+    private var pendingFullLayout=false
+    private var lastTarget:CGRect?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let menubar = NSMenu()
@@ -1045,27 +1257,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.collectionBehavior = state.allSpaces ? [.canJoinAllSpaces, .fullScreenNone] : [.moveToActiveSpace, .fullScreenNone]
         }
         island = p; clock = c
+        let bridge=NSPanel(contentRect:NSRect(x:0,y:0,width:1,height:1),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        bridge.isOpaque=true;bridge.backgroundColor = .black
+        bridge.hasShadow=false;bridge.hidesOnDeactivate=false;bridge.isReleasedWhenClosed=false
+        bridge.isMovable=false;bridge.ignoresMouseEvents=true
+        // Public menu level ONLY for the documented central gap; no input.
+        bridge.level = .mainMenu
+        bridge.collectionBehavior=state.allSpaces ? [.canJoinAllSpaces,.fullScreenNone] : [.moveToActiveSpace,.fullScreenNone]
+        notchBridge=bridge
         configureStatusItem()
         configurePixelClock()
         state.$now.dropFirst().receive(on:RunLoop.main).sink { [weak self] value in self?.updatePixelClock(value) }.store(in:&cancellables)
         state.$menuClock.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.configurePixelClock();self?.updateStatusMenu() }.store(in:&cancellables)
-        state.$expanded.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$showHistory.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$focusDeadline.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$trackerDeadline.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$trackerTitle.map { !$0.isEmpty }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$trackerProgress.map { $0>=100 }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$showOptimization.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$eventText.map { !$0.isEmpty }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$showTracker.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$showMusic.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
-        state.$music.map { $0.playing }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:true) }.store(in:&cancellables)
+        state.$expanded.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$eventPulse.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout(pulseOnly:true) }.store(in:&cancellables)
+        state.$rhythmSignal.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in
+            self?.scheduleLayout()
+        }.store(in:&cancellables)
+        state.$showHistory.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$focusDeadline.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$showOptimization.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$eventText.map { !$0.isEmpty }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$showMusic.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
+        state.$music.map { $0.playing }.removeDuplicates().dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.scheduleLayout() }.store(in:&cancellables)
         state.$sideClock.dropFirst().receive(on:RunLoop.main).sink { [weak self] _ in self?.layout(animated:false); self?.updateStatusMenu() }.store(in:&cancellables)
         state.$allSpaces.dropFirst().receive(on:RunLoop.main).sink { [weak self] value in
             guard let self else { return }
             let behavior: NSWindow.CollectionBehavior = value ? [.canJoinAllSpaces,.fullScreenNone] : [.moveToActiveSpace,.fullScreenNone]
             self.island?.collectionBehavior = behavior
             self.clock?.collectionBehavior = behavior
+            self.notchBridge?.collectionBehavior = behavior
             self.layout(animated:false)
             self.updateStatusMenu()
         }.store(in:&cancellables)
@@ -1128,8 +1349,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configurePixelClock(){
         if state.menuClock {
             if pixelClockItem==nil {
-                let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-                item.autosaveName="MacintoshIslandPixelMenuClock"
+                let label=PixelMenuClock.label(state.now)
+                let item=NSStatusBar.system.statusItem(withLength:PixelMenuClock.image(label).size.width+8)
+                item.autosaveName="MacintoshIslandCompactPixelClock"
+                item.isVisible=true
                 let menu=NSMenu()
                 let hide=NSMenuItem(title:"Скрыть пиксельные часы",action:#selector(togglePixelClock(_:)),keyEquivalent:"")
                 hide.target=self;menu.addItem(hide)
@@ -1140,15 +1363,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let item=pixelClockItem {
             NSStatusBar.system.removeStatusItem(item)
             pixelClockItem=nil
+            state.menuClockStatus="Часы в меню: выключены"
         }
     }
     private func updatePixelClock(_ date:Date){
-        guard state.menuClock,let button=pixelClockItem?.button else{return}
+        guard state.menuClock,let item=pixelClockItem,let button=item.button else{return}
         let label=PixelMenuClock.label(date)
-        button.image=PixelMenuClock.image(label)
+        let image=PixelMenuClock.image(label)
+        button.image=image;button.imageScaling = .scaleNone
         button.imagePosition = .imageOnly
-        button.toolTip="Пиксельные часы Macintosh · "+label
-        button.setAccessibilityLabel("Дата и время "+label)
+        item.length=image.size.width+8
+        button.toolTip="Пиксельные часы Macintosh · "+state.dateLabel()+" "+label
+        button.setAccessibilityLabel("Время "+label)
+        let status=item.isVisible ? "Часы в меню: зарегистрированы (macOS может скрывать из-за места)" : "Часы в меню: скрыты macOS"
+        if state.menuClockStatus != status {state.menuClockStatus=status}
     }
     @objc private func togglePixelClock(_ sender:Any?){state.menuClock.toggle()}
     private func updateStatusMenu() {
@@ -1162,7 +1390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelVisible.toggle()
         state.collapse()
         if panelVisible { layout(animated:false); island?.orderFrontRegardless() }
-        else { island?.orderOut(nil) }
+        else { island?.orderOut(nil);notchBridge?.orderOut(nil) }
         updateStatusMenu()
     }
     @objc private func toggleSideClock(_ sender: Any?) {
@@ -1174,20 +1402,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusMenu()
     }
     @objc private func quitFromMenu(_ sender: Any?) { NSApp.terminate(nil) }
-    func layout(animated: Bool) {
+    // Gather simultaneous state changes into one target frame per run-loop slice.
+    // A structural morph overrides a pulse-only request; avoids stacking animations.
+    private func scheduleLayout(pulseOnly:Bool=false){
+        pendingFullLayout = pendingFullLayout || !pulseOnly
+        guard scheduledLayout==nil else{return}
+        let work=DispatchWorkItem{[weak self] in
+            guard let self else{return}
+            let full=self.pendingFullLayout
+            self.pendingFullLayout=false;self.scheduledLayout=nil
+            self.layout(animated:true,pulseOnly:!full)
+        }
+        scheduledLayout=work
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.018,execute:work)
+    }
+    func layout(animated: Bool,pulseOnly:Bool=false) {
         guard let p = island, let c = clock, let screen = p.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let frames = IslandGeometry.frames(visible:screen.visibleFrame, frame:screen.frame,menuSafeTop:screen.safeAreaInsets.top,expanded:state.expanded,musicOn:state.showMusic,mediaPlaying:state.music.playing,trackerOn:state.showTracker,optimizationOn:state.showOptimization,eventOn:!state.eventText.isEmpty,activityOn:state.liveActivity != .idle,historyOn:state.showHistory,progressOn:state.liveProgress != nil)
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.36
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints:0.22,0.61,0.36,1.0)
-                p.animator().setFrame(frames.island,display:true)
+        let notchGap=NotchAnchor.gap(frame:screen.frame,topInset:screen.safeAreaInsets.top,left:screen.auxiliaryTopLeftArea ?? .zero,right:screen.auxiliaryTopRightArea ?? .zero)
+        let notchCenter=notchGap?.midX
+        if state.notchAttached != (notchCenter != nil) {state.notchAttached=notchCenter != nil;p.hasShadow=notchCenter==nil}
+        let frames = IslandGeometry.frames(visible:screen.visibleFrame, frame:screen.frame,menuSafeTop:screen.safeAreaInsets.top,expanded:state.expanded,musicOn:state.showMusic,mediaPlaying:state.music.playing,optimizationOn:state.showOptimization,eventOn:!state.eventText.isEmpty,activityOn:state.liveActivity != .idle,historyOn:state.showHistory,progressOn:state.liveProgress != nil,pulse:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : CGFloat(state.eventPulse ? 1:0),waveVisible:state.rhythmSignal,notchCenter:notchCenter)
+        if !animated || lastTarget != frames.island {
+            lastTarget=frames.island
+            if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = pulseOnly ? 0.17 : 0.42
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints:0.20,0.75,0.28,1.0)
+                    p.animator().setFrame(frames.island,display:true)
+                }
+            } else {
+                p.setFrame(frames.island,display:true)
             }
-        } else {
-            p.setFrame(frames.island,display:true)
         }
         if panelVisible && !p.isVisible { p.orderFrontRegardless() }
         if !panelVisible && p.isVisible { p.orderOut(nil) }
+        if let bridge=notchBridge {
+            if panelVisible,let rect=NotchAnchor.bridge(gap:notchGap,island:frames.island) {
+                bridge.setFrame(rect,display:true)
+                if !bridge.isVisible {bridge.orderFrontRegardless()}
+            } else {bridge.orderOut(nil)}
+        }
         c.setFrame(frames.clock,display:true)
         if state.sideClock && frames.sideFits {
             c.orderFrontRegardless()
@@ -1196,6 +1450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        state.pauseRhythmForQuit()
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         if let pixelClockItem {NSStatusBar.system.removeStatusItem(pixelClockItem)}
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
@@ -1204,6 +1459,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 func selfTest() -> Bool {
     let state = IslandState(startClock:false, preferences:nil)
+    var envelope=RhythmEstimate()
+    envelope.update(rms:0)
+    guard envelope.level==0,!state.rhythmEnabled,!state.rhythmOn,
+          RhythmActivationPolicy.action(enabled:false,sourceAvailable:true,playing:true,active:false) == .idle,
+          RhythmActivationPolicy.action(enabled:true,sourceAvailable:true,playing:false,active:false) == .idle,
+          RhythmActivationPolicy.action(enabled:true,sourceAvailable:true,playing:true,active:false) == .start,
+          RhythmActivationPolicy.action(enabled:true,sourceAvailable:true,playing:true,active:true) == .validate,
+          RhythmActivationPolicy.action(enabled:true,sourceAvailable:true,playing:false,active:true) == .suspend,
+          RhythmActivationPolicy.action(enabled:true,sourceAvailable:false,playing:false,active:true) == .disable else{return false}
+    let fixture:[Float]=[0.5,-0.5,0.5,-0.5]
+    let rms=fixture.withUnsafeBufferPointer{RhythmEstimate.rms($0.baseAddress!,count:$0.count)}
+    envelope.update(rms:rms)
+    guard abs(rms-0.5)<0.00001,envelope.level>0.5 else{return false}
+    for _ in 0..<100 {envelope.update(rms:0)}
+    guard envelope.level<0.02 else{return false}
+    // Mock every partial allocation/start outcome; never invokes actual HAL.
+    let cleanupCases:[(Bool,Bool,Bool,Bool,[RhythmCleanupStep])]=[
+        (false,false,false,false,[]),
+        (false,false,false,true,[.destroyTap]),
+        (false,false,true,true,[.destroyAggregate,.destroyTap]),
+        (false,true,true,true,[.destroyProc,.destroyAggregate,.destroyTap]),
+        (true,true,true,true,[.stopDevice,.destroyProc,.destroyAggregate,.destroyTap])
+    ]
+    for (started,proc,aggregate,tap,expected) in cleanupCases {
+        var actual:[RhythmCleanupStep]=[]
+        RhythmCleanupPlan.run(startAttempted:started,hasProc:proc,hasAggregate:aggregate,hasTap:tap){actual.append($0)}
+        guard actual==expected else{return false}
+    }
+    let scalar=RhythmScalar();scalar.feed(0.5,now:10)
+    guard scalar.snapshot(now:10.1).1,!scalar.snapshot(now:11).1 else{return false}
     let docs=URL(fileURLWithPath:"/example/Documents")
     let island=URL(fileURLWithPath:"/example/Workspace/island/Macintosh Island.app")
     let moved=URL(fileURLWithPath:"/example/Applications/Macintosh Island.app")
@@ -1217,9 +1502,13 @@ func selfTest() -> Bool {
     if let free=metrics.availableBytes {guard free>=0 else{return false}}
     let pixelLabel=PixelMenuClock.label(Date())
     guard state.sideClock && state.allSpaces && state.menuClock && !state.showMusic,
-          pixelLabel.count==14, pixelLabel.allSatisfy({PixelMenuClock.glyphs[$0] != nil}),
+          pixelLabel.count==8, pixelLabel.allSatisfy({PixelMenuClock.glyphs[$0] != nil}),
           PixelMenuClock.glyphs.count==13,PixelMenuClock.glyphs.values.allSatisfy({$0.count==7 && $0.allSatisfy({$0.count==3 || $0.count==5})}),
-          PixelMenuClock.columns("00:00")>0,PixelMenuClock.image(pixelLabel).isTemplate else { return false }
+          PixelMenuClock.columns("00:00")>0,PixelMenuClock.image(pixelLabel).isTemplate,
+          let bitmap=PixelMenuClock.image("12:34:56").representations.first as? NSBitmapImageRep,
+          bitmap.pixelsHigh==32,bitmap.pixelsWide>0,
+          bitmap.colorAt(x:3+3*2,y:5)?.alphaComponent==1,
+          bitmap.colorAt(x:0,y:0)?.alphaComponent==0 else { return false }
     let playing = MusicReading.parse(state:"playing",name:"Test track",artist:"Test artist",position:30,duration:120)
     let stopped = MusicReading.parse(state:"stopped",name:"old track",artist:"old artist",position:-1,duration:-1)
     let repeatSample=MusicReading.parse(state:"paused",name:"Track with quote",artist:"Artist",position:250,duration:120,trackID:"AB12",shuffle:1,repeatText:"one")
@@ -1233,17 +1522,57 @@ func selfTest() -> Bool {
           relativeBody?.contains("(player position as real) + (-15)")==true,MusicRemote.seekBody(.relative(999),expected:repeatSample)==nil,MusicRemote.seekBody(.absolute(10),expected:stopped)==nil,
           IslandState.formatMediaTime(61)=="1:01",IslandState.formatMediaTime(3661)=="1:01:01" else{return false}
     state.music=playing;state.eventText="";guard state.liveActivity == .music else{return false}
-    state.trackerTitle="Mock task";state.trackerProgress=25;guard state.liveActivity == .tracker && state.liveProgress == 0.25 else{return false}
+    guard state.liveActivity == .music && state.liveProgress == 0.25 else{return false}
     state.focusDeadline=Date().addingTimeInterval(300);guard state.liveActivity == .timer else{return false}
-    state.signal("Synthetic event");guard state.liveActivity == .event && state.history.first?.text=="Synthetic event" else{return false}
-    state.focusDeadline=nil;state.trackerTitle="";state.trackerProgress=0;state.eventText=""
+    state.signal("Synthetic event");guard state.liveActivity == .event && state.history.first?.text=="Synthetic event",state.eventPulse == !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{return false}
+    state.focusDeadline=nil;state.eventText=""
     guard playing.playing && playing.progress == 0.25 && !stopped.playing && stopped.name.isEmpty,
           NetworkState.from(.satisfied) == .connected && NetworkState.from(.unsatisfied) == .offline else { return false }
     let visible = CGRect(x:0,y:0,width:1440,height:860)
     let frame = CGRect(x:0,y:0,width:1440,height:900)
     let compact = IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false)
     let expanded = IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:true)
-    guard compact.island.maxY <= visible.maxY,
+    let pulse = IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false,pulse:1)
+    let expandedPulse = IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:true,pulse:1)
+    let withWaves=IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false,waveVisible:true)
+    let notch=NotchAnchor.center(frame:frame,topInset:38,left:CGRect(x:0,y:862,width:620,height:38),right:CGRect(x:820,y:862,width:620,height:38))
+    let attached=IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false,notchCenter:notch)
+    let fixtureGap=NotchAnchor.gap(frame:frame,topInset:38,left:CGRect(x:0,y:862,width:620,height:38),right:CGRect(x:820,y:862,width:620,height:38))
+    let fixtureBridge=NotchAnchor.bridge(gap:fixtureGap,island:attached.island)
+    let actualScreen=CGRect(x:0,y:0,width:1352,height:878)
+    let actualVisible=CGRect(x:0,y:56,width:1352,height:793)
+    let actualGap=NotchAnchor.gap(frame:actualScreen,topInset:28.5,left:CGRect(x:0,y:849.5,width:593.5,height:28.5),right:CGRect(x:758.5,y:849.5,width:593.5,height:28.5))
+    let actualIsland=IslandGeometry.frames(visible:actualVisible,frame:actualScreen,menuSafeTop:28.5,expanded:false,notchCenter:actualGap?.midX).island
+    let actualBridge=NotchAnchor.bridge(gap:actualGap,island:actualIsland)
+    let attachedExpanded=IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:true,waveVisible:true,notchCenter:notch)
+    let secondary=CGRect(x:1440,y:100,width:1920,height:1080)
+    let secondaryVisible=CGRect(x:1440,y:100,width:1920,height:1050)
+    let detached=IslandGeometry.frames(visible:secondaryVisible,frame:secondary,menuSafeTop:0,expanded:false)
+    var energyHistory=RetroEnergyHistory()
+    guard energyHistory.padded.count==21,energyHistory.padded.allSatisfy({$0==0}),
+          RetroEnergyHistory.height(0)==0,RetroEnergyHistory.height(1)==14,RetroEnergyHistory.height(0.5).truncatingRemainder(dividingBy:2)==0,
+          RetroEnergyHistory.clamp(Double.nan)==0 else{return false}
+    for i in 0..<40 {energyHistory.append(Double(i)/40)}
+    guard energyHistory.values.count==21,energyHistory.padded.count==21,energyHistory.values.first==19.0/40,energyHistory.values.last==39.0/40 else{return false}
+    energyHistory.clear()
+    guard energyHistory.values.isEmpty,energyHistory.padded.allSatisfy({$0==0}),
+          notch==720,NotchAnchor.center(frame:secondary,topInset:0,left:.zero,right:.zero)==nil,
+          let fixtureGap,let fixtureBridge,let actualGap,let actualBridge,
+          fixtureBridge.minX>fixtureGap.minX,fixtureBridge.maxX<fixtureGap.maxX,fixtureBridge.maxY==fixtureGap.maxY,
+          actualBridge.minX>actualGap.minX,actualBridge.maxX<actualGap.maxX,actualBridge.minY<actualIsland.maxY,actualBridge.maxY==actualGap.maxY,
+          NotchAnchor.bridge(gap:nil,island:detached.island)==nil,
+          attached.island.maxY==min(visible.maxY,frame.maxY-38),attached.island.midX==720,
+          attached.island.height==26,attached.island.width<compact.island.width,
+          IslandGeometry.frames(visible:visible,frame:frame,menuSafeTop:38,expanded:false,mediaPlaying:true,notchCenter:notch).island.height>attached.island.height,
+          attachedExpanded.island.maxY==attached.island.maxY,attachedExpanded.island.midX==attached.island.midX,
+          attached.island.maxY<=visible.maxY,detached.island.midX==secondaryVisible.midX,detached.island.maxY==secondaryVisible.maxY-8,
+          !state.rhythmSignal,RetroEnergyHistory.clamp(-1)==0,RetroEnergyHistory.clamp(0.6)==0.6,RetroEnergyHistory.clamp(2)==1,RetroEnergyHistory.clamp(Double.nan)==0,
+          withWaves.island.height==compact.island.height+18,withWaves.island.width==compact.island.width,
+          withWaves.island.midX==compact.island.midX,withWaves.island.maxY==compact.island.maxY,
+          pulse.island.width>compact.island.width,pulse.island.height>compact.island.height,
+          pulse.island.midX==compact.island.midX,pulse.island.maxY==compact.island.maxY,
+          expandedPulse.island==expanded.island,
+          compact.island.maxY <= visible.maxY,
           expanded.island.maxY == compact.island.maxY,
           expanded.island.height > compact.island.height,
           expanded.island.midX == compact.island.midX,
@@ -1251,10 +1580,6 @@ func selfTest() -> Bool {
           state.week().count == 7,
           !state.time().isEmpty,
           !state.dateLabel().isEmpty else { return false }
-    state.trackerProgress = 45; state.trackerMinutes = 15; state.toggleTrackerCountdown()
-    guard state.trackerRunning && state.trackerSeconds >= 899 && state.trackerProgress == 45 else { return false }
-    state.toggleTrackerCountdown()
-    guard !state.trackerRunning && state.trackerSeconds == 900 else { return false }
     state.toggleFocus()
     guard state.focusRunning && state.focusSeconds >= 299 else { return false }
     state.toggleFocus()
@@ -1280,7 +1605,13 @@ func selfTest() -> Bool {
     reopened.sideClock = true; reopened.allSpaces = true; reopened.menuClock=true
     let again = IslandState(startClock:false, preferences:prefs)
     guard again.sideClock && again.allSpaces && again.menuClock else { return false }
-    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), network and event mapping, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, manual tracker countdown start/stop, toggles default ON and retained across model reinitialization in private test preferences.")
+    // Synthetic consent restoration without starting clock, media query, or tap.
+    prefs.set(true,forKey:"autoMusicRhythmConsent")
+    let consent=IslandState(startClock:false,preferences:prefs)
+    guard consent.rhythmEnabled,consent.showMusic,!consent.rhythmOn else{return false}
+    consent.stopRhythm()
+    guard !prefs.bool(forKey:"autoMusicRhythmConsent"),!consent.rhythmEnabled else{return false}
+    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), network and event mapping, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history and geometry and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {

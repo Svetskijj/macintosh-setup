@@ -9,16 +9,18 @@ A source-only collection of independent, local utilities and a practical setup g
 | Component | Purpose | Status |
 |---|---|---|
 | [Macintosh Studio Native](studio/README.md) | Generate original pixel backgrounds, seamless moving previews, PNG/MOV exports and a desktop clock | Native macOS source, v1.2 public-art variant, self-test passed |
-| [Macintosh Island](island/README.md) | Floating capsule, pixel menu clock, battery, timer, activity center, manual tracker, optional Music seek/shuffle/repeat, local tool actions | macOS source, v1.4.2 |
+| [Macintosh Island](island/README.md) | Floating capsule, pixel menu clock, battery, timer, activity center, optional Music seek/shuffle/repeat, experimental opt-in 21 monochrome Music energy bars (no exact beat/BPM), local tool actions | macOS source, v1.5.11 public beta, optional; stable 1.4.2 in Git history |
 | [Happy Mac Companion](companion/README.md) | Small local panel, quick launchers, timer, optional current Music and audio controls | macOS source, v1.0 |
-| [Macintosh Health](health/README.md) | Private two-tap check-in and subjective journal | Mac v1.0.1 public build/self-test passed; iPhone/Watch source unbuilt |
-| [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.0 build/self-test passed; iPhone/Watch source unbuilt |
-| [Macintosh Maintenance](maintenance/README.md) | Local system facts, manual maintenance guides, native tool shortcuts and SHA-256 for one selected file | macOS source, v1.0 build/self-test passed |
+| [Macintosh Health](health/README.md) | Private two-tap check-in and subjective journal | Mac v1.1 public fresh-schema build/self-test passed; iPhone/Watch source unbuilt |
+| [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.1 clean source build/self-test; iPhone/Watch source unbuilt |
+| [Macintosh Maintenance](maintenance/README.md) | Local system facts, manual maintenance guides, native tool shortcuts and SHA-256 for one selected file | macOS source, v1.1 clean source build/self-test |
+| [Mobile Companion](mobile-companion/README.md) | Independent focus/break timer, own Live Activity in iPhone Dynamic Island with native progress, real remaining-time segmented iPhone/Watch timer and launcher complication | v0.3 source-only; shared Swift core tested, mobile SDK not verified |
+| [Pixel Icons](pixel-icons/README.md) | 54 original 32 px graphite/silver glyphs and a Python/Pillow generator; safe Shortcuts/Finder launcher guide | Source only, 54 decoded/palette/uniqueness checks passed |
 | [Pet setup](guides/pet.md) | Generic Work/Dot pet setup guide; no personal animated artwork | Manual walkthrough |
 | [System setup](guides/setup.md) | Official ways to style Mac, iPhone, Apple Watch and apps | Manual walkthrough |
 | [Gaming on Mac](gaming/README.md) | Compatibility and performance guide, anonymous case notes, safe measurement scripts | Documentation and reconstructed helpers; not a distribution of games or full ports |
 
-The native apps require a Mac and Apple development tooling. None is distributed here as a prebuilt executable, installer or signed App Store app. No app installation changes system protections; no root privileges, jailbreak, DRM bypass or private account data is part of this project.
+The native apps require a Mac and Apple development tooling. None is distributed here as a prebuilt executable, installer or signed App Store app. Island beta is optional; the Music audio feature is off by default and requires explicit opt-in and system authorization. No app installation changes system protections; no root privileges, jailbreak, DRM bypass or private account data is part of this project.
 
 ## Быстрый старт
 
@@ -29,7 +31,7 @@ The native apps require a Mac and Apple development tooling. None is distributed
 ```bash
 cd studio && ./Build.sh
 # or, separately from the repository root:
-cd island && ./build.sh
+cd island && ./build.sh # optional experimental beta
 # or:
 cd health && ./Build.sh
 # or:
@@ -42,11 +44,11 @@ cd maintenance && ./build.sh
 
 Open the respective generated `.app` from Finder. These apps use local ad-hoc signing; do not disable Gatekeeper or change security policy. If Xcode, the required SDK or the required permissions are missing, use the documented configuration-only alternative.
 
-Studio includes newly generated, non-system original geometric artwork, not the Apple Macintosh wallpaper or a personal avatar. The public variant has intentionally different artwork from one-off local experiments. Island and Health do not need that artwork. Apple’s built-in wallpaper remains in the operating system.
+Pixel Icons includes 54 newly drawn, generic semantic glyphs, not official app logos or a list of installed personal apps. Larger PNG/ICNS are generated locally with Python/Pillow. Studio includes newly generated, non-system original geometric artwork, not the Apple Macintosh wallpaper or a personal avatar. The public variant has intentionally different artwork from one-off local experiments. Island and Health do not need that artwork. Apple’s built-in wallpaper remains in the operating system.
 
 ## Verification
 
-The source-only public versions of all six Mac utilities were compiled in separate temporary folders on an Apple Silicon Mac and passed their synthetic self-tests; no live app UI, actual music, actual user caches or actual health data was used in these rebuilds. Studio uses new original scenes, Health has generalized preset labels and a separate data folder, Companion and Island use generic source-tree locators. System Care and Maintenance use only explicit read-only diagnostics and test fixtures. See each component’s verification and reproduce the Mac tests locally. A portable audit can check package contents, plist syntax, shell and Python syntax, original asset decoding and synthetic benchmark helper behavior without macOS. iPhone and watchOS Health/System Care code is an unbuilt companion prototype, not a released mobile app.
+The source-only public versions of all six Mac utilities were compiled in separate temporary folders on an Apple Silicon Mac and passed their synthetic self-tests; no live app UI, actual music, actual user caches or actual health data was used in these rebuilds. Studio uses new original scenes, Health has generalized preset labels and a separate data folder, Companion and Island use generic source-tree locators. Island beta removes legacy tasks; synthetic signal and teardown tests do not test real audio or system permission. System Care and Maintenance use only explicit read-only diagnostics and test fixtures. See each component’s verification and reproduce the Mac tests locally. A portable audit can check package contents, plist syntax, shell and Python syntax, original asset decoding and synthetic benchmark helper behavior without macOS. iPhone and watchOS Health/System Care/Mobile Companion code is unbuilt mobile source, not a released or installed mobile app. Mobile Companion uses supported ActivityKit/WidgetKit APIs, two independent timer modes and local device state; no system-wide Island replacement, remote tracking or cross-device timer sync.
 
 See [verification notes](guides/verification.md) and each component guide for boundaries. Do not copy actual journal exports, game files, screenshots of private accounts, or identity-bearing backups into a fork. All upstream services and marks belong to their respective owners; use only the resources you are licensed to use.
 

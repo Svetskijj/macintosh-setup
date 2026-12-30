@@ -1,0 +1,554 @@
+// !$*UTF8*$!
+{
+"archiveVersion" = 1;
+"classes" = {
+
+};
+"objectVersion" = 56;
+"objects" = {
+"DEA66F58D0C13E1776BF1A7E" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "Phone/PhoneApp.swift";
+"sourceTree" = "<group>";
+};
+"F622779CA3E7E102524DB395" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "Shared/TimerState.swift";
+"sourceTree" = "<group>";
+};
+"8D698F2795FAFAC03E638723" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "Shared/TimerView.swift";
+"sourceTree" = "<group>";
+};
+"C0D3546B80B4599A2309EF9A" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "Shared/LiveAttributes.swift";
+"sourceTree" = "<group>";
+};
+"A26490FB5DF901C0AF903909" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "text.plist.xml";
+"path" = "Phone/Info.plist";
+"sourceTree" = "<group>";
+};
+"7FC6BA893D3DF484F94B4B88" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "PhoneWidgets/PhoneWidgets.swift";
+"sourceTree" = "<group>";
+};
+"8DC718474513592C9B37B531" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "text.plist.xml";
+"path" = "PhoneWidgets/Info.plist";
+"sourceTree" = "<group>";
+};
+"3311E2F0006ABDB38833D7FE" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "Watch/WatchApp.swift";
+"sourceTree" = "<group>";
+};
+"98F2AA5E4CDDCB42BAAD3201" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "text.plist.xml";
+"path" = "Watch/Info.plist";
+"sourceTree" = "<group>";
+};
+"522BB31B60CC6C78A45FEB9B" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "sourcecode.swift";
+"path" = "WatchWidgets/WatchWidgets.swift";
+"sourceTree" = "<group>";
+};
+"8C6A26EF78EC40F1EA033E60" = {
+"isa" = "PBXFileReference";
+"lastKnownFileType" = "text.plist.xml";
+"path" = "WatchWidgets/Info.plist";
+"sourceTree" = "<group>";
+};
+"B4033CA02B08EA7A06BD7099" = {
+"isa" = "PBXFileReference";
+"explicitFileType" = "wrapper.application";
+"includeInIndex" = 0;
+"path" = "Macintosh Phone.app";
+"sourceTree" = "BUILT_PRODUCTS_DIR";
+};
+"327DC9FCAA1F174301E61535" = {
+"isa" = "PBXFileReference";
+"explicitFileType" = "wrapper.app-extension";
+"includeInIndex" = 0;
+"path" = "Macintosh Phone Widgets.appex";
+"sourceTree" = "BUILT_PRODUCTS_DIR";
+};
+"4CA93A9B50A9E9B045290CEA" = {
+"isa" = "PBXFileReference";
+"explicitFileType" = "wrapper.application";
+"includeInIndex" = 0;
+"path" = "Macintosh Watch.app";
+"sourceTree" = "BUILT_PRODUCTS_DIR";
+};
+"6E136778CE406D1153A72A2A" = {
+"isa" = "PBXFileReference";
+"explicitFileType" = "wrapper.app-extension";
+"includeInIndex" = 0;
+"path" = "Macintosh Watch Widgets.appex";
+"sourceTree" = "BUILT_PRODUCTS_DIR";
+};
+"0A3E27B8CA818264D75C8D81" = {
+"isa" = "PBXGroup";
+"children" = ("B4033CA02B08EA7A06BD7099", "327DC9FCAA1F174301E61535", "4CA93A9B50A9E9B045290CEA", "6E136778CE406D1153A72A2A",);
+"name" = "Products";
+"sourceTree" = "<group>";
+};
+"C8D2DC745BFC63C0D67231CE" = {
+"isa" = "PBXGroup";
+"children" = ("DEA66F58D0C13E1776BF1A7E", "F622779CA3E7E102524DB395", "8D698F2795FAFAC03E638723", "C0D3546B80B4599A2309EF9A", "A26490FB5DF901C0AF903909", "7FC6BA893D3DF484F94B4B88", "8DC718474513592C9B37B531", "3311E2F0006ABDB38833D7FE", "98F2AA5E4CDDCB42BAAD3201", "522BB31B60CC6C78A45FEB9B", "8C6A26EF78EC40F1EA033E60", "0A3E27B8CA818264D75C8D81",);
+"sourceTree" = "<group>";
+};
+"21F9D496F963138F3CAE50A2" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "DEA66F58D0C13E1776BF1A7E";
+};
+"9D1631562744D758EE9F80D8" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "F622779CA3E7E102524DB395";
+};
+"5D68222679A6CD75C10D1F3F" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "8D698F2795FAFAC03E638723";
+};
+"FB356527D34CA1626C8C89A5" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "C0D3546B80B4599A2309EF9A";
+};
+"8A5234FAF758A19605CC125C" = {
+"isa" = "PBXSourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ("21F9D496F963138F3CAE50A2", "9D1631562744D758EE9F80D8", "5D68222679A6CD75C10D1F3F", "FB356527D34CA1626C8C89A5",);
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"21DE656FEE02BC519873A57C" = {
+"isa" = "PBXFrameworksBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"4AE3AD562F3CEE302B169ACB" = {
+"isa" = "PBXResourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"F7CE8A309A2695D7448ECA2A" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "327DC9FCAA1F174301E61535";
+"settings" = {
+"ATTRIBUTES" = ("RemoveHeadersOnCopy",);
+};
+};
+"7EC87CE8216C498AE03CDE68" = {
+"isa" = "PBXCopyFilesBuildPhase";
+"buildActionMask" = 2147483647;
+"dstPath" = "";
+"dstSubfolderSpec" = 13;
+"files" = ("F7CE8A309A2695D7448ECA2A",);
+"name" = "Embed App Extensions";
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"180993CEC4659859B428E103" = {
+"isa" = "PBXContainerItemProxy";
+"containerPortal" = "244210E48437B6556980A702";
+"proxyType" = 1;
+"remoteGlobalIDString" = "8ABCD7A31631BE26B0D3A696";
+"remoteInfo" = "Macintosh Phone Widgets";
+};
+"EB6F5C59D2F69540F2E257BB" = {
+"isa" = "PBXTargetDependency";
+"target" = "8ABCD7A31631BE26B0D3A696";
+"targetProxy" = "180993CEC4659859B428E103";
+};
+"654458EC9D0FE3A739DBEE95" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.phone";
+"INFOPLIST_FILE" = "Phone/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "iphoneos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+"TARGETED_DEVICE_FAMILY" = "1,2";
+"SKIP_INSTALL" = "NO";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+"SUPPORTS_MACCATALYST" = "NO";
+"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+};
+"name" = "Debug";
+};
+"D84E17CD2520E46474F96734" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.phone";
+"INFOPLIST_FILE" = "Phone/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "iphoneos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+"TARGETED_DEVICE_FAMILY" = "1,2";
+"SKIP_INSTALL" = "NO";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+"SUPPORTS_MACCATALYST" = "NO";
+"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+};
+"name" = "Release";
+};
+"1CA77432D0C3B2D496A30358" = {
+"isa" = "XCConfigurationList";
+"buildConfigurations" = ("654458EC9D0FE3A739DBEE95", "D84E17CD2520E46474F96734",);
+"defaultConfigurationIsVisible" = 0;
+"defaultConfigurationName" = "Release";
+};
+"B311CB1D5EFE2207877DEF65" = {
+"isa" = "PBXNativeTarget";
+"buildConfigurationList" = "1CA77432D0C3B2D496A30358";
+"buildPhases" = ("8A5234FAF758A19605CC125C", "21DE656FEE02BC519873A57C", "4AE3AD562F3CEE302B169ACB", "7EC87CE8216C498AE03CDE68",);
+"buildRules" = ();
+"dependencies" = ("EB6F5C59D2F69540F2E257BB",);
+"name" = "Macintosh Phone";
+"productName" = "Macintosh Phone";
+"productReference" = "B4033CA02B08EA7A06BD7099";
+"productType" = "com.apple.product-type.application";
+};
+"0D450199D48AE8A409FC5AE5" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "7FC6BA893D3DF484F94B4B88";
+};
+"53CFCCB952FCFDD98FBCCD00" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "C0D3546B80B4599A2309EF9A";
+};
+"A36C8D32D602FC99F6FF6FDD" = {
+"isa" = "PBXSourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ("0D450199D48AE8A409FC5AE5", "53CFCCB952FCFDD98FBCCD00",);
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"FCA53B02AACA5F78E447FFD9" = {
+"isa" = "PBXFrameworksBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"1EBD04CF6293C694D05943AB" = {
+"isa" = "PBXResourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"F6D1AA1436A14157603F7139" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.phone.widgets";
+"INFOPLIST_FILE" = "PhoneWidgets/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "iphoneos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+"TARGETED_DEVICE_FAMILY" = "1,2";
+"SKIP_INSTALL" = "YES";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+"APPLICATION_EXTENSION_API_ONLY" = "YES";
+"SUPPORTS_MACCATALYST" = "NO";
+"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+};
+"name" = "Debug";
+};
+"75B4E9F7018517011261DA54" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.phone.widgets";
+"INFOPLIST_FILE" = "PhoneWidgets/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "iphoneos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+"TARGETED_DEVICE_FAMILY" = "1,2";
+"SKIP_INSTALL" = "YES";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+"APPLICATION_EXTENSION_API_ONLY" = "YES";
+"SUPPORTS_MACCATALYST" = "NO";
+"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+};
+"name" = "Release";
+};
+"52DD0BDB555F4A015FD78BF3" = {
+"isa" = "XCConfigurationList";
+"buildConfigurations" = ("F6D1AA1436A14157603F7139", "75B4E9F7018517011261DA54",);
+"defaultConfigurationIsVisible" = 0;
+"defaultConfigurationName" = "Release";
+};
+"8ABCD7A31631BE26B0D3A696" = {
+"isa" = "PBXNativeTarget";
+"buildConfigurationList" = "52DD0BDB555F4A015FD78BF3";
+"buildPhases" = ("A36C8D32D602FC99F6FF6FDD", "FCA53B02AACA5F78E447FFD9", "1EBD04CF6293C694D05943AB",);
+"buildRules" = ();
+"dependencies" = ();
+"name" = "Macintosh Phone Widgets";
+"productName" = "Macintosh Phone Widgets";
+"productReference" = "327DC9FCAA1F174301E61535";
+"productType" = "com.apple.product-type.app-extension";
+};
+"BB7BF918122E834648B7EC0F" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "3311E2F0006ABDB38833D7FE";
+};
+"15929C21DEF5772E5E742849" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "F622779CA3E7E102524DB395";
+};
+"0FCCE8576D0B8B911A1D09A0" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "8D698F2795FAFAC03E638723";
+};
+"D2F2349A55DBD5BCB65C3497" = {
+"isa" = "PBXSourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ("BB7BF918122E834648B7EC0F", "15929C21DEF5772E5E742849", "0FCCE8576D0B8B911A1D09A0",);
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"FA697029A9F488EA954F632B" = {
+"isa" = "PBXFrameworksBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"5EC70EB25ADFDC8505B8AF81" = {
+"isa" = "PBXResourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"96A2EF1F55E67AA463F8B42C" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "6E136778CE406D1153A72A2A";
+"settings" = {
+"ATTRIBUTES" = ("RemoveHeadersOnCopy",);
+};
+};
+"C502DCE4373CFDAB9DBCFA4B" = {
+"isa" = "PBXCopyFilesBuildPhase";
+"buildActionMask" = 2147483647;
+"dstPath" = "";
+"dstSubfolderSpec" = 13;
+"files" = ("96A2EF1F55E67AA463F8B42C",);
+"name" = "Embed App Extensions";
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"E5C70953F6C9DC289E6EAAB5" = {
+"isa" = "PBXContainerItemProxy";
+"containerPortal" = "244210E48437B6556980A702";
+"proxyType" = 1;
+"remoteGlobalIDString" = "EBF03142791BFFE549E19B19";
+"remoteInfo" = "Macintosh Watch Widgets";
+};
+"B3BC57B1AEF629B81C36C7DC" = {
+"isa" = "PBXTargetDependency";
+"target" = "EBF03142791BFFE549E19B19";
+"targetProxy" = "E5C70953F6C9DC289E6EAAB5";
+};
+"1192B78FAB9332C0A92F9D55" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.watch";
+"INFOPLIST_FILE" = "Watch/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "watchos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+"TARGETED_DEVICE_FAMILY" = "4";
+"SKIP_INSTALL" = "NO";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"WATCHOS_DEPLOYMENT_TARGET" = "10.0";
+"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+};
+"name" = "Debug";
+};
+"C5007EAEB9CD8B51D37A5D62" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.watch";
+"INFOPLIST_FILE" = "Watch/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "watchos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+"TARGETED_DEVICE_FAMILY" = "4";
+"SKIP_INSTALL" = "NO";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"WATCHOS_DEPLOYMENT_TARGET" = "10.0";
+"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+};
+"name" = "Release";
+};
+"299CF2D04AA5D6CF4211FEB3" = {
+"isa" = "XCConfigurationList";
+"buildConfigurations" = ("1192B78FAB9332C0A92F9D55", "C5007EAEB9CD8B51D37A5D62",);
+"defaultConfigurationIsVisible" = 0;
+"defaultConfigurationName" = "Release";
+};
+"3361B402D88712B6925A32FD" = {
+"isa" = "PBXNativeTarget";
+"buildConfigurationList" = "299CF2D04AA5D6CF4211FEB3";
+"buildPhases" = ("D2F2349A55DBD5BCB65C3497", "FA697029A9F488EA954F632B", "5EC70EB25ADFDC8505B8AF81", "C502DCE4373CFDAB9DBCFA4B",);
+"buildRules" = ();
+"dependencies" = ("B3BC57B1AEF629B81C36C7DC",);
+"name" = "Macintosh Watch";
+"productName" = "Macintosh Watch";
+"productReference" = "4CA93A9B50A9E9B045290CEA";
+"productType" = "com.apple.product-type.application";
+};
+"DF83E51C6A9DDE37E95ACF5D" = {
+"isa" = "PBXBuildFile";
+"fileRef" = "522BB31B60CC6C78A45FEB9B";
+};
+"B0E9148E56451D0853765AB4" = {
+"isa" = "PBXSourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ("DF83E51C6A9DDE37E95ACF5D",);
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"F3420C555352495A75FC9234" = {
+"isa" = "PBXFrameworksBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"71A64DCCF096458B0CF7CC65" = {
+"isa" = "PBXResourcesBuildPhase";
+"buildActionMask" = 2147483647;
+"files" = ();
+"runOnlyForDeploymentPostprocessing" = 0;
+};
+"4D9675CE27B0FD187499B1EF" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.watch.widgets";
+"INFOPLIST_FILE" = "WatchWidgets/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "watchos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+"TARGETED_DEVICE_FAMILY" = "4";
+"SKIP_INSTALL" = "YES";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"WATCHOS_DEPLOYMENT_TARGET" = "10.0";
+"APPLICATION_EXTENSION_API_ONLY" = "YES";
+"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+};
+"name" = "Debug";
+};
+"3D0A45826B6CDDEAB58ABF7C" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"PRODUCT_NAME" = "$(TARGET_NAME)";
+"PRODUCT_BUNDLE_IDENTIFIER" = "local.macintoshtimer.watch.widgets";
+"INFOPLIST_FILE" = "WatchWidgets/Info.plist";
+"CODE_SIGN_STYLE" = "Automatic";
+"SDKROOT" = "watchos";
+"SWIFT_VERSION" = "5.0";
+"GENERATE_INFOPLIST_FILE" = "NO";
+"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+"TARGETED_DEVICE_FAMILY" = "4";
+"SKIP_INSTALL" = "YES";
+"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+"WATCHOS_DEPLOYMENT_TARGET" = "10.0";
+"APPLICATION_EXTENSION_API_ONLY" = "YES";
+"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+};
+"name" = "Release";
+};
+"A8651DE52ACEA8022D5EF69C" = {
+"isa" = "XCConfigurationList";
+"buildConfigurations" = ("4D9675CE27B0FD187499B1EF", "3D0A45826B6CDDEAB58ABF7C",);
+"defaultConfigurationIsVisible" = 0;
+"defaultConfigurationName" = "Release";
+};
+"EBF03142791BFFE549E19B19" = {
+"isa" = "PBXNativeTarget";
+"buildConfigurationList" = "A8651DE52ACEA8022D5EF69C";
+"buildPhases" = ("B0E9148E56451D0853765AB4", "F3420C555352495A75FC9234", "71A64DCCF096458B0CF7CC65",);
+"buildRules" = ();
+"dependencies" = ();
+"name" = "Macintosh Watch Widgets";
+"productName" = "Macintosh Watch Widgets";
+"productReference" = "6E136778CE406D1153A72A2A";
+"productType" = "com.apple.product-type.app-extension";
+};
+"73EBF6644258C120893E685D" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"CLANG_ENABLE_MODULES" = "YES";
+"SWIFT_VERSION" = "5.0";
+"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+};
+"name" = "Debug";
+};
+"0B0C687DF8B6B8DC790B519C" = {
+"isa" = "XCBuildConfiguration";
+"buildSettings" = {
+"CLANG_ENABLE_MODULES" = "YES";
+"SWIFT_VERSION" = "5.0";
+"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+};
+"name" = "Release";
+};
+"76F8DEC3DFE0BDB465198890" = {
+"isa" = "XCConfigurationList";
+"buildConfigurations" = ("73EBF6644258C120893E685D", "0B0C687DF8B6B8DC790B519C",);
+"defaultConfigurationIsVisible" = 0;
+"defaultConfigurationName" = "Release";
+};
+"244210E48437B6556980A702" = {
+"isa" = "PBXProject";
+"attributes" = {
+"LastSwiftUpdateCheck" = "1600";
+"LastUpgradeCheck" = "1600";
+"BuildIndependentTargetsInParallel" = "YES";
+};
+"buildConfigurationList" = "76F8DEC3DFE0BDB465198890";
+"compatibilityVersion" = "Xcode 14.0";
+"developmentRegion" = "en";
+"hasScannedForEncodings" = 0;
+"knownRegions" = ("en", "Base",);
+"mainGroup" = "C8D2DC745BFC63C0D67231CE";
+"productRefGroup" = "0A3E27B8CA818264D75C8D81";
+"projectDirPath" = "";
+"projectRoot" = "";
+"targets" = ("B311CB1D5EFE2207877DEF65", "8ABCD7A31631BE26B0D3A696", "3361B402D88712B6925A32FD", "EBF03142791BFFE549E19B19",);
+};
+};
+"rootObject" = "244210E48437B6556980A702";
+}

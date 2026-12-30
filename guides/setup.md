@@ -50,3 +50,7 @@ For a visual companion in ChatGPT Work or Dot, see [generic pet setup](pet.md); 
 ## 6. Reset / uninstall
 
 Quit each custom utility normally and remove its locally generated app bundle using Finder. No login item or daemon is installed by these build scripts. Native wallpaper, icon style, widget and Dock settings can be changed back in System Settings. Removing Health.app doesn't delete a private journal or old manual exports; delete data explicitly from the app only if you intend to lose it.
+
+## Optional independent mobile timer
+
+[Mobile Companion 0.3](../mobile-companion/README.md) provides a local focus/break timer and its own ActivityKit Live Activity, plus launcher widgets. It does not replace iOS Dynamic Island, Apple Watch faces, or other apps. Requires full Xcode, your signing team and device verification; the mobile builds remain unverified. Watch and iPhone timers are separate.
