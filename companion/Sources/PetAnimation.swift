@@ -61,7 +61,10 @@ final class PetAtlas {
               manifest.valid(width:image.width,height:image.height) else{return nil}
         self.manifest=manifest;self.image=image
     }
-    func sequence(_ name:String)->PetAtlasSequence? {manifest.states[name] ?? manifest.states["static"]}
+    func sequence(_ name:String)->PetAtlasSequence? {
+        let mapped=name=="musicIdle" ? "idle":(name=="training" ? "running":(name=="working" ? "review":name))
+        return manifest.states[mapped] ?? manifest.states["static"]
+    }
     func frame(_ frame:PetAtlasFrame)->NSImage? {
         let rect=frame.rect
         let key=Key(x:frame.x,y:frame.y,w:frame.w,h:frame.h)
@@ -80,14 +83,16 @@ final class PetAtlas {
 enum PetDragDirection {case left,right,stationary}
 enum PetPosePolicy {
     // Movement > low battery > actual local alert > sleep/Focus > calm rest.
-    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool)->String {
+    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false)->String {
         if let drag {
             switch drag {case .left:return "draggingLeft";case .right:return "draggingRight";case .stationary:return "dragging"}
         }
         if lowBattery{return "lowBattery"}
         if let reaction{return reaction}
         if sleep{return "sleep"}
-        return "rest"
+        if training{return "training"}
+        if working{return "working"}
+        return musicPlaying ? "musicIdle":"idle"
     }
     static func lookIndex(dx:CGFloat,dy:CGFloat)->Int? {
         guard dx.isFinite,dy.isFinite,hypot(dx,dy)>6 else{return nil}
@@ -95,8 +100,11 @@ enum PetPosePolicy {
         return Int(((angle+360)/22.5).rounded())%16
     }
     static func interval(state:String,durationMs:Int)->Double {
-        let minimum=(state=="rest" || state=="sleep") ? 1000 : 125
-        return Double(max(minimum,min(10_000,durationMs)))/1000
+        if state.hasPrefix("dragging") || state.hasPrefix("run") || state=="training" {
+            return Double(max(85,min(110,Int(Double(durationMs)*0.82))))/1000
+        }
+        // Keep authored timing, especially short true blink frames and long rest holds.
+        return Double(max(100,min(10_000,durationMs)))/1000
     }
 }
 enum TrashTransition {

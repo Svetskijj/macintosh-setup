@@ -5,6 +5,7 @@ import CoreAudio
 import Network
 import IOKit.ps
 import Intents
+import CoreServices
 
 struct PowerStatus {
     let percent: Int?
@@ -315,6 +316,11 @@ final class CompanionState: ObservableObject {
     @Published var manualSleep=false {
         didSet {preferences?.set(manualSleep,forKey:"petManualSleep")}
     }
+    @Published private(set) var trainingUntil:Date?
+    @Published var manualWorking=false
+    private var workUntil:Date?
+    var trainingActive:Bool {trainingUntil.map{$0>now} ?? false}
+    var workingActive:Bool {manualWorking || running || (workUntil.map{$0>now} ?? false)}
     @Published private(set) var focusEnabled=false
     @Published private(set) var focused:Bool?=nil
     @Published private(set) var focusMessage="Выкл"
@@ -334,10 +340,21 @@ final class CompanionState: ObservableObject {
     @Published private(set) var eventReaction:CompanionReaction?=nil
     @Published var showMusic = false {
         didSet {
+            guard !restoringMusicPreference else{return}
             generation += 1; musicDenied=false; lastMedia = .distantPast;mediaBaseline=false;outputBaseline=false
+            preferences?.set(showMusic,forKey:"petMusicOptIn")
+            requireExistingMusicPermission=false
             if showMusic { music=MusicReading(availability:.waiting); refreshMedia() }
             else { music=MusicReading(availability:.off) }
         }
+    }
+    private var restoringMusicPreference=false
+    private var requireExistingMusicPermission=false
+    private static func musicPermissionWithoutPrompt()->Bool {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.Music").isEmpty else{return false}
+        let address=NSAppleEventDescriptor(bundleIdentifier:"com.apple.Music")
+        guard let desc=address.aeDesc else{return false}
+        return AEDeterminePermissionToAutomateTarget(desc,AEEventClass(typeWildCard),AEEventID(typeWildCard),false)==noErr
     }
     @Published var music=MusicReading(availability:.off)
     @Published var output=OutputAudio(device:nil,name:"Звуковой выход",volume:nil,adjustable:false)
@@ -371,6 +388,27 @@ final class CompanionState: ObservableObject {
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
         desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
         manualSleep=preferences?.object(forKey:"petManualSleep") as? Bool ?? false
+        if preferences?.bool(forKey:"petMusicOptIn")==true {
+            self.restoringMusicPreference=true
+            self.requireExistingMusicPermission=true;self.showMusic=true
+            self.music=MusicReading(availability:.waiting)
+            self.restoringMusicPreference=false
+        }
+        // No public silent TCC preflight exists for this directory metadata.
+        if preferences?.bool(forKey:"petTrashOptIn")==true {self.trashMessage="Выбор сохранён; включите снова для проверки доступа"}
+        // Restore only the user's prior explicit Focus opt-in; never prompt on launch.
+        if preferences?.bool(forKey:"petFocusOptIn")==true {
+            let center=INFocusStatusCenter.default
+            if center.authorizationStatus == .authorized {
+                focusEnabled=true;focused=center.focusStatus.isFocused
+                focusMessage=focused.map{$0 ? "Фокус активен":"Фокус не активен"} ?? "Статус не предоставлен"
+            } else {
+                focusMessage="Требуется разрешение Focus"
+                if center.authorizationStatus == .denied || center.authorizationStatus == .restricted {
+                    preferences?.set(false,forKey:"petFocusOptIn")
+                }
+            }
+        }
         refresh(loadArt:loadArt)
         if startClock {
             ensureTimer()
@@ -396,6 +434,7 @@ final class CompanionState: ObservableObject {
             let wasRunning=self.running
             self.now=Date()
             if wasRunning && !self.running {self.signal("Таймер завершён",reaction:.timerDone)}
+            if let training=self.trainingUntil,training<=self.now {self.trainingUntil=nil}
             if self.presentationVisible {
                 if self.showMusic && self.now.timeIntervalSince(self.lastMedia)>=4 {self.refreshMedia()}
                 if self.focusEnabled && self.now.timeIntervalSince(self.lastFocusSample)>=15 {self.sampleFocus()}
@@ -430,10 +469,10 @@ final class CompanionState: ObservableObject {
     deinit { timer?.invalidate();pathMonitor?.cancel() }
     func setFocusSharing(_ on:Bool){
         focusToken+=1;let token=focusToken
-        if !on {focusEnabled=false;focused=nil;focusMessage="Выкл";return}
+        if !on {focusEnabled=false;focused=nil;focusMessage="Выкл";preferences?.set(false,forKey:"petFocusOptIn");return}
         let center=INFocusStatusCenter.default
         switch center.authorizationStatus {
-        case .authorized:focusEnabled=true;sampleFocus()
+        case .authorized:focusEnabled=true;preferences?.set(true,forKey:"petFocusOptIn");sampleFocus()
         case .notDetermined:
             focusMessage="Требуется разрешение macOS"
             // This method is only called by a deliberate UI toggle/button.
@@ -441,18 +480,19 @@ final class CompanionState: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self,self.focusToken==token else{return}
                     self.focusEnabled=status == .authorized
+                    self.preferences?.set(self.focusEnabled,forKey:"petFocusOptIn")
                     if self.focusEnabled {self.sampleFocus()}
                     else {self.focused=nil;self.focusMessage="Доступ не предоставлен"}
                 }
             }
-        default:focusEnabled=false;focused=nil;focusMessage="Доступ недоступен"
+        default:focusEnabled=false;focused=nil;focusMessage="Доступ недоступен";preferences?.set(false,forKey:"petFocusOptIn")
         }
     }
     private func sampleFocus(){
         guard focusEnabled else{return}
         lastFocusSample=Date()
         let center=INFocusStatusCenter.default
-        guard center.authorizationStatus == .authorized else{focusEnabled=false;focused=nil;focusMessage="Доступ недоступен";return}
+        guard center.authorizationStatus == .authorized else{focusEnabled=false;focused=nil;focusMessage="Доступ недоступен";preferences?.set(false,forKey:"petFocusOptIn");return}
         let value=center.focusStatus.isFocused
         if focused != value {focused=value}
         let message=value.map{$0 ? "Фокус активен":"Фокус не активен"} ?? "Статус не предоставлен"
@@ -460,17 +500,18 @@ final class CompanionState: ObservableObject {
     }
     func setTrashWatch(_ on:Bool){
         trashWatch=on;lastTrashNonempty=nil
+        preferences?.set(on,forKey:"petTrashOptIn")
         if on {sampleTrash()} else {trashMessage="Выкл"}
     }
     private func sampleTrash(){
         guard trashWatch else{return}
         lastTrashSample=Date()
-        guard #available(macOS 14.0,*) else{trashWatch=false;lastTrashNonempty=nil;trashMessage="Требуется macOS 14+";return}
+        guard #available(macOS 14.0,*) else{trashWatch=false;lastTrashNonempty=nil;preferences?.set(false,forKey:"petTrashOptIn");trashMessage="Требуется macOS 14+";return}
         // Public directory aggregate metadata only; never enumerate filenames or
         // access the contents. If unavailable, disable rather than retry/ask.
         guard let trash=FileManager.default.urls(for:.trashDirectory,in:.userDomainMask).first,
               let count=(try? trash.resourceValues(forKeys:[.directoryEntryCountKey]))?.directoryEntryCount,count>=0 else {
-            trashWatch=false;lastTrashNonempty=nil;trashMessage="Недоступно";return
+            trashWatch=false;lastTrashNonempty=nil;preferences?.set(false,forKey:"petTrashOptIn");trashMessage="Недоступно";return
         }
         let nonempty=count>0
         if TrashTransition.emptied(previous:lastTrashNonempty,current:nonempty){signal("Локальная корзина пуста",reaction:.trash)}
@@ -497,6 +538,10 @@ final class CompanionState: ObservableObject {
             if mediaBaseline && (music.availability == .playing || music.availability == .paused) {signal("Музыка закрыта",reaction:.music)}
             music=MusicReading(availability:.notRunning);mediaBaseline=true;return
         }
+        if requireExistingMusicPermission && !Self.musicPermissionWithoutPrompt() {
+            musicDenied=true;music=MusicReading(availability:.denied)
+            return
+        }
         mediaBusy=true;let token=generation
         mediaQueue.async { [weak self] in
             let result=MusicReading.sample()
@@ -504,6 +549,7 @@ final class CompanionState: ObservableObject {
                 guard let self else{return};self.mediaBusy=false
                 guard self.showMusic && self.presentationVisible && self.generation==token else{return}
                 self.musicDenied=result.availability == .denied
+                if !self.musicDenied && result.availability != .unavailable {self.requireExistingMusicPermission=true}
                 if self.mediaBaseline && self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label,reaction:.music)}
                 self.music=result;self.mediaBaseline=true
             }
@@ -541,6 +587,12 @@ final class CompanionState: ObservableObject {
     var running:Bool { deadline != nil && remaining > 0 }
     var elapsed:Double { Double(300-remaining)/300 }
     var countdown:String { String(format:"%02d:%02d",remaining/60,remaining%60) }
+    func toggleTraining(){
+        now=Date()
+        if trainingActive {trainingUntil=nil}
+        else {trainingUntil=now.addingTimeInterval(15);ensureTimer()}
+    }
+    func toggleWorking(){manualWorking.toggle()}
     func toggleTimer() {
         now=Date()
         if running { deadline=nil;message="Таймер остановлен"; signal("Таймер остановлен",reaction:.timer) }
@@ -563,7 +615,9 @@ final class CompanionState: ObservableObject {
     func open(_ target:ToolTarget) {
         // This method is reached by an explicit user button/menu action only.
         if target == .wb {
-            message=NSWorkspace.shared.open(AppLocator.sellerURL) ? "Открываю кабинет WB" : "Браузер не открылся"
+            let opened=NSWorkspace.shared.open(AppLocator.sellerURL)
+            message=opened ? "Открываю кабинет WB" : "Браузер не открылся"
+            if opened {now=Date();workUntil=now.addingTimeInterval(15);ensureTimer()}
             return
         }
         if target == .workspace || target == .launchers {
@@ -751,7 +805,8 @@ final class MascotMotion:ObservableObject {
     @Published var bob=false
     @Published var reaction:CompanionReaction?=nil
     @Published var frame:NSImage?=nil
-    @Published var pose="rest"
+    @Published var pose="idle"
+    @Published var swayAngle:Double=0
 }
 struct DesktopMascotView:View {
     let art:NSImage?
@@ -765,6 +820,8 @@ struct DesktopMascotView:View {
     let resetPosition:()->Void
     let toggleTimer:()->Void
     let toggleSleep:()->Void
+    let toggleTraining:()->Void
+    let toggleWorking:()->Void
     let openTool:(ToolTarget)->Void
     let availability:[ToolTarget:Bool]
     @State private var hovered=false
@@ -778,7 +835,7 @@ struct DesktopMascotView:View {
             }
         }.padding(3).frame(maxWidth:.infinity,maxHeight:.infinity)
          .offset(y:reduceMotion || motion.frame != nil ? 0:(motion.reaction == .timerDone ? -6 : (motion.reaction != nil ? -3 : (motion.bob ? -3:(hovered ? -2:0)))))
-         .rotationEffect(.degrees(reduceMotion || motion.frame != nil ? 0:(motion.reaction == .network ? 2:(motion.reaction == .music || motion.bob ? -1.5:0))))
+         .rotationEffect(.degrees(reduceMotion ? 0:(motion.frame != nil ? motion.swayAngle:(motion.reaction == .network ? 2:(motion.reaction == .music || motion.bob ? -1.5:0)))))
          .scaleEffect(reduceMotion ? 1:(motion.frame==nil && motion.reaction == .power ? 1.04:(hovered ? 1.025:1)))
          .overlay(alignment:.topTrailing) {
              if motion.pose=="sleep" {Text("z").font(.system(size:12,weight:.bold,design:.monospaced)).foregroundStyle(chalk).padding(5).accessibilityHidden(true)}
@@ -796,6 +853,7 @@ struct DesktopMascotView:View {
          .animation(reduceMotion ? nil : .spring(response:0.35,dampingFraction:0.80),value:hovered)
          .animation(reduceMotion ? nil : .easeInOut(duration:0.42),value:motion.bob)
          .animation(reduceMotion ? nil : .spring(response:0.38,dampingFraction:0.78),value:motion.reaction)
+         .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:motion.swayAngle)
          .gesture(
             DragGesture(minimumDistance:5,coordinateSpace:.local)
                 .onChanged{_ in dragChanged()}.onEnded{_ in dragEnded()}
@@ -805,6 +863,8 @@ struct DesktopMascotView:View {
              Button("Открыть управление",action:openControls)
              Button("Таймер 5 мин / стоп",action:toggleTimer)
              Button("Сон / пробуждение",action:toggleSleep)
+             Button("Разминка 15 с / стоп",action:toggleTraining)
+             Button("Рабочий режим / стоп",action:toggleWorking)
              ForEach(ToolTarget.allCases){target in
                  Button(target.title){openTool(target)}.disabled(availability[target] != true)
              }
@@ -819,6 +879,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private var window:NSWindow?
     private var observations=Set<AnyCancellable>()
     private var mascot:NSPanel?
+    private let optionalMascotArt=NSImage(contentsOf:AppLocator.defaultWorkspace.appendingPathComponent("Companion.png"))
     private var screenObserver:NSObjectProtocol?
     private var mascotMenuItem:NSMenuItem?
     private var statusItem:NSStatusItem?
@@ -836,6 +897,9 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private var frameToken=0
     private var currentPose:String?
     private var currentFrameIndex=0
+    private var idleLoops=0
+    private var idleUsingRest=false
+    private var glanceAlternate=false
     private var reducedPose=false
     private var dragDirection:PetDragDirection?
     private var previousDragPoint:CGPoint?
@@ -844,6 +908,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private var sleepObserver:NSObjectProtocol?
     private var wakeObserver:NSObjectProtocol?
     private var manualSleepItem:NSMenuItem?
+    private var trainingItem:NSMenuItem?
+    private var workingItem:NSMenuItem?
     private var focusItem:NSMenuItem?
     private var trashItem:NSMenuItem?
     private var dragStart:CGPoint?
@@ -898,13 +964,26 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.$battery.map{($0.percent ?? 100)<=15 && !$0.charging}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$manualSleep.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         state.$focused.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$music.map{$0.playing}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$focusEnabled.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotFocusEnabled")}.store(in:&observations)
+        state.$showMusic.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicEnabled")}.store(in:&observations)
+        state.$music.map{$0.playing}.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotMusicPlaying")}.store(in:&observations)
+        state.$trashWatch.removeDuplicates().receive(on:RunLoop.main).sink{UserDefaults.standard.set($0,forKey:"desktopMascotTrashEnabled")}.store(in:&observations)
+        state.$trainingUntil.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$manualWorking.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$now.map{[weak self] _ in self?.state.workingActive ?? false}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
         sleepObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main){[weak self] _ in
             self?.stopMotion();self?.state.setPresentationVisible(false)
         }
         wakeObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in
-            self?.layoutMascot();self?.updatePresentation()
+            self?.layoutMascot();self?.updatePresentation();self?.greetAfterShow()
         }
-        state.$desktopMascot.receive(on:RunLoop.main).sink{[weak self] _ in self?.layoutMascot()}.store(in:&observations)
+        UserDefaults.standard.set(atlas != nil,forKey:"desktopMascotAtlasLoaded")
+        UserDefaults.standard.set(atlas?.stateCount ?? 0,forKey:"desktopMascotAtlasStates")
+        state.$desktopMascot.dropFirst().receive(on:RunLoop.main).sink{[weak self] enabled in
+            self?.layoutMascot()
+            if enabled {self?.greetAfterShow()}
+        }.store(in:&observations)
         lastScreenCount=NSScreen.screens.count
         screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in
             guard let self else{return}
@@ -919,7 +998,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     private func updateMascotArt(_ art:NSImage?){
         guard let mascot else{return}
-        let view=DesktopMascotView(art:art,motion:motion,openControls:{[weak self] in self?.show(nil)},
+        let view=DesktopMascotView(art:optionalMascotArt ?? art,motion:motion,openControls:{[weak self] in self?.show(nil)},
                                   hideMascot:{[weak self] in self?.state.desktopMascot=false},
                                   quit:{NSApp.terminate(nil)},
                                   lookChanged:{[weak self] inside in self?.updateLook(inside)},
@@ -928,6 +1007,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
                                   resetPosition:{[weak self] in self?.resetMascot(nil)},
                                   toggleTimer:{[weak self] in self?.state.toggleTimer()},
                                   toggleSleep:{[weak self] in self?.state.manualSleep.toggle()},
+                                  toggleTraining:{[weak self] in self?.state.toggleTraining()},
+                                  toggleWorking:{[weak self] in self?.state.toggleWorking()},
                                   openTool:{[weak self] target in self?.state.open(target)},availability:state.availability)
         let host=NSHostingController(rootView:view);host.sizingOptions=[]
         mascot.contentViewController=host
@@ -941,12 +1022,17 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
             mascot.setFrame(frame,display:true)
             mascot.orderFrontRegardless()
             DispatchQueue.main.asyncAfter(deadline:.now()+0.3){[weak self] in
-                guard let self else{return}
+                guard let self,let panel=self.mascot else{return}
+                let visible=self.state.desktopMascot && panel.isVisible && screen.visibleFrame.contains(panel.frame)
+                UserDefaults.standard.set(visible,forKey:"desktopMascotVisibleConfirmed")
+                UserDefaults.standard.set(self.optionalMascotArt != nil,forKey:"desktopMascotOptionalArtLoaded")
+                UserDefaults.standard.set(self.position == .initial ? "bottom-left-above-Dock":"screen-relative",forKey:"desktopMascotAnchor")
                 self.updateMotion();self.updatePresentation()
             }
         } else {
             mascot.orderOut(nil)
             stopMotion();updatePresentation()
+            UserDefaults.standard.set(false,forKey:"desktopMascotVisibleConfirmed")
         }
     }
     private func configureStatusItem(){
@@ -974,6 +1060,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         timer.target=self;menu.addItem(timer);statusTimerItem=timer
         let sleep=NSMenuItem(title:"Сон питомца",action:#selector(toggleSleep(_:)),keyEquivalent:"")
         sleep.target=self;menu.addItem(sleep);manualSleepItem=sleep
+        let training=NSMenuItem(title:"Разминка 15 с",action:#selector(toggleTraining(_:)),keyEquivalent:"")
+        training.target=self;menu.addItem(training);trainingItem=training
+        let working=NSMenuItem(title:"Рабочий режим",action:#selector(toggleWorking(_:)),keyEquivalent:"")
+        working.target=self;menu.addItem(working);workingItem=working
         let focus=NSMenuItem(title:"Связать сон с Фокусом",action:#selector(toggleFocus(_:)),keyEquivalent:"")
         focus.target=self;menu.addItem(focus);focusItem=focus
         let trash=NSMenuItem(title:"Реакция на пустую корзину",action:#selector(toggleTrash(_:)),keyEquivalent:"")
@@ -989,11 +1079,14 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         reset.target=self;menu.addItem(reset)
         menu.addItem(.separator());menu.addItem(withTitle:"Завершить Happy Mac",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
         item.menu=menu;statusItem=item
+        UserDefaults.standard.set(item.isVisible,forKey:"desktopMascotMenuRegistered")
     }
     func menuWillOpen(_ menu:NSMenu){
         statusGlance?.title=state.battery.explanation+" · "+state.network.label
         statusTimerItem?.title=state.running ? "Остановить таймер":"Таймер 5 мин"
         manualSleepItem?.state=state.manualSleep ? .on:.off
+        trainingItem?.title=state.trainingActive ? "Остановить разминку":"Разминка 15 с"
+        workingItem?.state=state.manualWorking ? .on:.off
         focusItem?.state=state.focusEnabled ? .on:.off
         focusItem?.toolTip=state.focusMessage
         trashItem?.state=state.trashWatch ? .on:.off
@@ -1008,6 +1101,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     @objc func toggleTimer(_ sender:Any?){state.toggleTimer()}
     @objc func toggleSleep(_ sender:Any?){state.manualSleep.toggle()}
+    @objc func toggleTraining(_ sender:Any?){state.toggleTraining()}
+    @objc func toggleWorking(_ sender:Any?){state.toggleWorking()}
     @objc func toggleFocus(_ sender:Any?){state.setFocusSharing(!state.focusEnabled)}
     @objc func toggleTrash(_ sender:Any?){state.setTrashWatch(!state.trashWatch)}
     @objc func resetMascot(_ sender:Any?){
@@ -1036,6 +1131,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         case .timer,.output,.display,.other:return "wave"
         }
     }
+    private func greetAfterShow(){
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.5){[weak self] in
+            guard let self,self.presentedPet(),!self.state.resting,!self.state.lowBattery,
+                  !self.state.trainingActive,!self.state.workingActive else{return}
+            self.react(.other)
+        }
+    }
     private func react(_ event:CompanionReaction){
         guard presentedPet(),dragStart==nil,Date().timeIntervalSince(lastReaction)>1.2 else{return}
         lastReaction=Date();motionToken+=1;let token=motionToken
@@ -1049,6 +1151,11 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func stopFrameTimer(){
         motionTimer?.invalidate();motionTimer=nil;frameToken+=1
     }
+    private func setAnimationDiagnostic(_ running:Bool){
+        if UserDefaults.standard.bool(forKey:"desktopMascotAnimationRunning") != running {
+            UserDefaults.standard.set(running,forKey:"desktopMascotAnimationRunning")
+        }
+    }
     private func updateLook(_ inside:Bool){
         // Only local hover events on the pet; no global monitoring.
         let next:Int?
@@ -1061,56 +1168,106 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func updateMotion(){
         guard presentedPet() else{stopMotion();return}
         let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting)
+        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive)
         if motion.pose != pose {motion.pose=pose}
-        if !reduce,pose=="rest",let direction=hoverDirection,let atlas,let look=atlas.lookFrame(direction) {
+        if UserDefaults.standard.string(forKey:"desktopMascotCurrentPose") != pose {
+            UserDefaults.standard.set(pose,forKey:"desktopMascotCurrentPose")
+        }
+        if !reduce,(pose=="idle" || pose=="musicIdle"),let direction=hoverDirection,let atlas,let look=atlas.lookFrame(direction) {
             let key="look-"+String(direction)
-            if currentPose != key {stopFrameTimer();currentPose=key;reducedPose=false;motion.frame=look}
+            if currentPose != key {stopFrameTimer();currentPose=key;reducedPose=false;motion.swayAngle=0;motion.frame=look}
+            setAnimationDiagnostic(false)
             return
         }
         if let atlas,let sequence=atlas.sequence(pose) {
             guard currentPose != pose || reducedPose != reduce else{return}
             stopFrameTimer();currentPose=pose;currentFrameIndex=0;reducedPose=reduce
-            motion.bob=false
+            idleLoops=0;idleUsingRest=false
+            motion.bob=false;motion.swayAngle=0
             motion.frame=atlas.frame(sequence.frames[0])
-            guard !reduce,sequence.frames.count>1 else{return}
+            guard !reduce,sequence.frames.count>1 else{setAnimationDiagnostic(false);return}
             scheduleFrame(pose:pose,sequence:sequence,atlas:atlas)
             return
         }
         // Safe static fallback if the approved sprite atlas is absent.
         if currentPose != pose || reducedPose != reduce {stopFrameTimer();currentPose=pose;reducedPose=reduce;motion.frame=nil}
-        guard !reduce,pose=="rest",dragStart==nil,motion.reaction==nil else{return}
+        guard !reduce,(pose=="idle" || pose=="musicIdle"),dragStart==nil,motion.reaction==nil else{setAnimationDiagnostic(false);return}
         guard motionTimer==nil else{return}
         let timer=Timer(timeInterval:7.5,repeats:true){[weak self] _ in
-            guard let self,self.presentedPet(),self.currentPose=="rest",self.dragStart==nil,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self?.stopMotion();return}
+            guard let self,self.presentedPet(),(self.currentPose=="idle" || self.currentPose=="musicIdle"),self.dragStart==nil,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self?.stopMotion();return}
             self.motion.bob=true
             DispatchQueue.main.asyncAfter(deadline:.now()+0.48){[weak self] in self?.motion.bob=false}
         }
-        timer.tolerance=1;RunLoop.main.add(timer,forMode:.common);motionTimer=timer
+        timer.tolerance=1;RunLoop.main.add(timer,forMode:.common);motionTimer=timer;setAnimationDiagnostic(true)
+    }
+    private func renderAtlasFrame(pose:String,sequence:PetAtlasSequence,atlas:PetAtlas){
+        motion.frame=atlas.frame(sequence.frames[currentFrameIndex])
+        // An artistic sway tied to verified playback state (not musical BPM).
+        let nextAngle=pose=="musicIdle" ? sin(Double(currentFrameIndex)*Double.pi/3)*1.8 : 0
+        if motion.swayAngle != nextAngle {motion.swayAngle=nextAngle}
+    }
+    private func idleGlance(atlas:PetAtlas){
+        glanceAlternate.toggle()
+        motion.swayAngle=0
+        if let glance=atlas.lookFrame(glanceAlternate ? 4:12){motion.frame=glance}
+        let token=frameToken
+        let timer=Timer(timeInterval:0.65,repeats:false){[weak self] _ in
+            guard let self,self.frameToken==token,self.currentPose=="idle" else{return}
+            self.motionTimer=nil
+            guard self.presentedPet(),!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self.updateMotion();return}
+            guard let idle=atlas.sequence("idle") else{return}
+            self.idleUsingRest=false;self.idleLoops=0;self.currentFrameIndex=0
+            self.renderAtlasFrame(pose:"idle",sequence:idle,atlas:atlas)
+            self.scheduleFrame(pose:"idle",sequence:idle,atlas:atlas)
+        }
+        timer.tolerance=0.07;RunLoop.main.add(timer,forMode:.common);motionTimer=timer;setAnimationDiagnostic(true)
     }
     private func scheduleFrame(pose:String,sequence:PetAtlasSequence,atlas:PetAtlas){
         let token=frameToken
-        let delay=PetPosePolicy.interval(state:pose,durationMs:sequence.frames[currentFrameIndex].durationMs)
+        let timingState=(pose=="idle" && idleUsingRest) ? "rest":pose
+        let delay=PetPosePolicy.interval(state:timingState,durationMs:sequence.frames[currentFrameIndex].durationMs)
         let timer=Timer(timeInterval:delay,repeats:false){[weak self] _ in
             guard let self,self.frameToken==token,self.currentPose==pose else{return}
             self.motionTimer=nil
             guard self.presentedPet(),!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self.updateMotion();return}
             let next=self.currentFrameIndex+1
             if next>=sequence.frames.count {
-                guard sequence.loop else{return}
+                if pose=="idle" {
+                    if self.idleUsingRest {self.idleGlance(atlas:atlas);return}
+                    self.idleLoops+=1
+                    if self.idleLoops>=2,let rest=atlas.sequence("rest") {
+                        self.idleUsingRest=true;self.currentFrameIndex=0
+                        self.renderAtlasFrame(pose:pose,sequence:rest,atlas:atlas)
+                        self.scheduleFrame(pose:pose,sequence:rest,atlas:atlas)
+                        return
+                    }
+                }
+                if pose=="working" {
+                    let pause=Timer(timeInterval:1.8,repeats:false){[weak self] _ in
+                        guard let self,self.frameToken==token,self.currentPose==pose,self.presentedPet(),!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{return}
+                        self.motionTimer=nil;self.currentFrameIndex=0
+                        self.renderAtlasFrame(pose:pose,sequence:sequence,atlas:atlas)
+                        self.scheduleFrame(pose:pose,sequence:sequence,atlas:atlas)
+                    }
+                    pause.tolerance=0.2;RunLoop.main.add(pause,forMode:.common);self.motionTimer=pause
+                    return
+                }
+                guard sequence.loop else{self.setAnimationDiagnostic(false);return}
                 self.currentFrameIndex=0
             } else {self.currentFrameIndex=next}
-            self.motion.frame=atlas.frame(sequence.frames[self.currentFrameIndex])
+            self.renderAtlasFrame(pose:pose,sequence:sequence,atlas:atlas)
             self.scheduleFrame(pose:pose,sequence:sequence,atlas:atlas)
         }
         timer.tolerance=min(0.1,delay*0.12)
-        RunLoop.main.add(timer,forMode:.common);motionTimer=timer
+        RunLoop.main.add(timer,forMode:.common);motionTimer=timer;setAnimationDiagnostic(true)
     }
     private func stopMotion(){
         stopFrameTimer();motionToken+=1;currentPose=nil;hoverDirection=nil
         if motion.bob {motion.bob=false}
         if motion.reaction != nil {motion.reaction=nil}
         if motion.frame != nil {motion.frame=nil}
+        if motion.swayAngle != 0 {motion.swayAngle=0}
+        setAnimationDiagnostic(false)
     }
     private func dragMascot(){
         guard let mascot,state.desktopMascot else{return}
@@ -1138,6 +1295,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
             position=MascotPlacement.position(frame:mascot.frame,visible:screen.visibleFrame)
             UserDefaults.standard.set(position.x,forKey:"desktopMascotX")
             UserDefaults.standard.set(position.y,forKey:"desktopMascotY")
+            UserDefaults.standard.set(position == .initial ? "bottom-left-above-Dock":"screen-relative",forKey:"desktopMascotAnchor")
         }
         updateMotion()
     }
@@ -1154,6 +1312,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationWillTerminate(_ note:Notification){
         stopMotion()
+        UserDefaults.standard.set(false,forKey:"desktopMascotVisibleConfirmed")
+        UserDefaults.standard.set(false,forKey:"desktopMascotMenuRegistered")
         if let statusItem {NSStatusBar.system.removeStatusItem(statusItem)}
         if let screenObserver {NotificationCenter.default.removeObserver(screenObserver)}
         if let occlusionObserver {NotificationCenter.default.removeObserver(occlusionObserver)}
@@ -1186,9 +1346,14 @@ func selfTest()->Bool {
           PetPosePolicy.pose(drag:nil,lowBattery:true,reaction:"celebrate",sleep:true)=="lowBattery",
           PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:"celebrate",sleep:true)=="celebrate",
           PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:true)=="sleep",
-          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false)=="rest",
-          PetPosePolicy.interval(state:"draggingLeft",durationMs:120)==0.125,
-          PetPosePolicy.interval(state:"rest",durationMs:280)==1,
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false)=="idle",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,musicPlaying:true)=="musicIdle",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,training:true,working:true)=="training",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,working:true)=="working",
+          PetPosePolicy.pose(drag:nil,lowBattery:true,reaction:nil,sleep:false,training:true)=="lowBattery",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:true,training:true)=="sleep",
+          PetPosePolicy.interval(state:"draggingLeft",durationMs:120)>=0.085,PetPosePolicy.interval(state:"draggingLeft",durationMs:120)<=0.110,
+          PetPosePolicy.interval(state:"rest",durationMs:280)==0.28,
           PetPosePolicy.lookIndex(dx:0,dy:10)==0,PetPosePolicy.lookIndex(dx:10,dy:0)==4,
           PetPosePolicy.lookIndex(dx:0,dy:-10)==8,PetPosePolicy.lookIndex(dx:-10,dy:0)==12,PetPosePolicy.lookIndex(dx:0,dy:0)==nil,
           TrashTransition.emptied(previous:true,current:false),!TrashTransition.emptied(previous:nil,current:false),!TrashTransition.emptied(previous:true,current:nil),
@@ -1196,6 +1361,11 @@ func selfTest()->Bool {
           AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
+    state.toggleTraining()
+    guard state.trainingActive else{return false}
+    state.toggleTraining()
+    guard !state.trainingActive else{return false}
+    state.toggleWorking();guard state.workingActive else{return false};state.toggleWorking()
     state.toggleTimer()
     guard state.running && state.remaining>=299,state.eventReaction == .timer else{return false}
     state.toggleTimer()
