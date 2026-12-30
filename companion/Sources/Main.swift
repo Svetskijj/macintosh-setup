@@ -251,7 +251,14 @@ struct AppLocator {
         }
     }
     func app(_ target:ToolTarget) -> URL? {
-        candidates(target).first { $0.pathExtension == "app" && FileManager.default.fileExists(atPath:$0.path) && Bundle(url:$0)?.bundleIdentifier != nil }
+        let identifier:String
+        switch target {
+        case .health: identifier="local.macintosh.health.publicjournal"
+        case .studio: identifier="local.pixelstudio.public"
+        case .island: identifier="local.macintosh.island.public"
+        case .wb: return nil
+        }
+        return candidates(target).first { $0.pathExtension == "app" && FileManager.default.fileExists(atPath:$0.path) && Bundle(url:$0)?.bundleIdentifier == identifier }
     }
     var artCandidates: [URL] {
         // User-authorized local artwork only. No image bytes are included in this project.
@@ -269,6 +276,9 @@ final class CompanionState: ObservableObject {
     @Published var deadline: Date?
     @Published var floating = false {
         didSet { preferences?.set(floating,forKey:"floatingCompanion") }
+    }
+    @Published var desktopMascot=true {
+        didSet {preferences?.set(desktopMascot,forKey:"desktopMascot")}
     }
     @Published var availability: [ToolTarget:Bool] = [:]
     @Published var art: NSImage?
@@ -306,6 +316,7 @@ final class CompanionState: ObservableObject {
         let storedWorkspace = preferences?.string(forKey:"workspacePath").map { URL(fileURLWithPath:$0,isDirectory:true) }
         locator = AppLocator(workspace:testWorkspace ?? storedWorkspace ?? AppLocator.defaultWorkspace,documents:AppLocator.defaultDocuments)
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
+        desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
         refresh(loadArt:loadArt)
         if startClock {
             let t=Timer(timeInterval:1,repeats:true) { [weak self] _ in
@@ -417,6 +428,11 @@ final class CompanionState: ObservableObject {
         // This method is reached by an explicit user button/menu action only.
         if target == .wb {
             message=NSWorkspace.shared.open(AppLocator.sellerURL) ? "Открываю кабинет WB" : "Браузер не открылся"
+            return
+        }
+        if target == .island,let running=NSRunningApplication.runningApplications(withBundleIdentifier:"local.macintosh.island.public").first(where:{!$0.isTerminated}) {
+            _=running.activate(options:[])
+            message="Macintosh Island уже открыт"
             return
         }
         guard let app=locator.app(target) else {
@@ -540,7 +556,8 @@ struct CompanionView:View {
                     Text("Пульсация статуса, не анализ ритма").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
                 }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             }
-            Toggle("Плавающее окно",isOn:$state.floating).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Питомец на рабочем столе",isOn:$state.desktopMascot).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Плавающее окно управления",isOn:$state.floating).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
             HStack(spacing:5) {
                 Button("Папка") { state.chooseWorkspace() }.buttonStyle(.plain).help("Выбрать папку с приложениями")
                 Button("Обновить") { state.refresh();state.message="Список обновлён" }.buttonStyle(.plain)
@@ -555,16 +572,59 @@ struct CompanionView:View {
         }.background(graphite)
     }
 }
+enum MascotPlacement {
+    static func frame(visible:CGRect)->CGRect {
+        let w=min(112,max(40,visible.width-24)),h=min(122,max(40,visible.height-24))
+        return CGRect(x:visible.minX+12,y:visible.minY+12,width:w,height:h)
+    }
+}
+struct DesktopMascotView:View {
+    let art:NSImage?
+    let openControls:()->Void
+    let hideMascot:()->Void
+    let quit:()->Void
+    @State private var hovered=false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body:some View {
+        Button(action:openControls) {
+            Group {
+                if let art {
+                    Image(nsImage:art).resizable().interpolation(.none).scaledToFit()
+                } else {
+                    BasicPixelMark().frame(width:64,height:64)
+                }
+            }.padding(3).frame(maxWidth:.infinity,maxHeight:.infinity)
+             .offset(y:reduceMotion || !hovered ? 0:-2)
+             .scaleEffect(reduceMotion || !hovered ? 1:1.025)
+             .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+         .frame(maxWidth:.infinity,maxHeight:.infinity)
+         .background(Color.clear)
+         .help("Happy Mac · нажмите для управления")
+         .accessibilityLabel("Питомец Happy Mac, открыть управление")
+         .onHover {hovered=$0}
+         .animation(reduceMotion ? nil : .spring(response:0.35,dampingFraction:0.80),value:hovered)
+         .contextMenu {
+             Button("Открыть управление",action:openControls)
+             Button("Скрыть питомца",action:hideMascot)
+             Button("Завершить Happy Mac",action:quit)
+         }
+    }
+}
 final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     private let state=CompanionState()
     private var window:NSWindow?
-    private var observation:AnyCancellable?
+    private var observations=Set<AnyCancellable>()
+    private var mascot:NSPanel?
+    private var screenObserver:NSObjectProtocol?
+    private var mascotMenuItem:NSMenuItem?
     func applicationDidFinishLaunching(_ notification:Notification) {
         NSApp.setActivationPolicy(.regular)
         let menuBar=NSMenu();let appItem=NSMenuItem();menuBar.addItem(appItem)
         let menu=NSMenu(title:"Happy Mac Companion")
         let showItem=NSMenuItem(title:"Показать окно",action:#selector(show(_:)),keyEquivalent:"1");showItem.target=self;menu.addItem(showItem)
         let hideItem=NSMenuItem(title:"Скрыть окно",action:#selector(hide(_:)),keyEquivalent:"h");hideItem.target=self;menu.addItem(hideItem)
+        let petItem=NSMenuItem(title:"Питомец на рабочем столе",action:#selector(toggleMascot(_:)),keyEquivalent:"2");petItem.target=self;menu.addItem(petItem);mascotMenuItem=petItem
         menu.addItem(.separator());menu.addItem(withTitle:"Завершить Happy Mac Companion",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         appItem.submenu=menu;NSApp.mainMenu=menuBar
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:326,height:535),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
@@ -588,22 +648,64 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         self.window=window
         state.hide={ [weak self] in self?.window?.orderOut(nil) }
         state.quit={ NSApp.terminate(nil) }
-        observation=state.$floating.receive(on:RunLoop.main).sink { [weak self] enabled in self?.window?.level=enabled ? .floating:.normal }
-        window.makeKeyAndOrderFront(nil)
+        state.$floating.receive(on:RunLoop.main).sink { [weak self] enabled in self?.window?.level=enabled ? .floating:.normal }.store(in:&observations)
+        let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:112,height:122),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        pet.isOpaque=false;pet.backgroundColor = .clear
+        pet.hasShadow=false;pet.hidesOnDeactivate=false;pet.isReleasedWhenClosed=false
+        pet.isFloatingPanel=true;pet.level = .floating
+        pet.collectionBehavior=[.canJoinAllSpaces,.fullScreenNone]
+        pet.isMovable=false
+        mascot=pet
+        updateMascotArt(state.art)
+        state.$art.dropFirst().receive(on:RunLoop.main).sink{[weak self] art in self?.updateMascotArt(art)}.store(in:&observations)
+        state.$desktopMascot.receive(on:RunLoop.main).sink{[weak self] _ in self?.layoutMascot()}.store(in:&observations)
+        screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.layoutMascot()}
+        layoutMascot()
+        if !state.desktopMascot {window.orderFront(nil)}
     }
-    @objc func show(_ sender:Any?) { window?.makeKeyAndOrderFront(nil) }
-    @objc func hide(_ sender:Any?) { window?.orderOut(nil) }
+    private func updateMascotArt(_ art:NSImage?){
+        guard let mascot else{return}
+        let view=DesktopMascotView(art:art,openControls:{[weak self] in self?.show(nil)},
+                                  hideMascot:{[weak self] in self?.state.desktopMascot=false},
+                                  quit:{NSApp.terminate(nil)})
+        let host=NSHostingController(rootView:view);host.sizingOptions=[]
+        mascot.contentViewController=host
+    }
+    private func layoutMascot(){
+        guard let mascot else{return}
+        mascotMenuItem?.state=state.desktopMascot ? .on:.off
+        if state.desktopMascot,let screen=NSScreen.main ?? NSScreen.screens.first {
+            let frame=MascotPlacement.frame(visible:screen.visibleFrame)
+            mascot.setFrame(frame,display:true)
+            mascot.orderFrontRegardless()
+        } else {
+            mascot.orderOut(nil)
+        }
+    }
+    @objc func toggleMascot(_ sender:Any?){state.desktopMascot.toggle()}
+    @objc func show(_ sender:Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+    @objc func hide(_ sender:Any?) {window?.orderOut(nil)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows:Bool)->Bool {
-        if !hasVisibleWindows { window?.makeKeyAndOrderFront(nil) }
-        return true
+        show(nil);return true
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
+    func applicationWillTerminate(_ note:Notification){
+        if let screenObserver {NotificationCenter.default.removeObserver(screenObserver)}
+    }
 }
 func selfTest()->Bool {
     let path=URL(fileURLWithPath:"/nonexistent-companion-test-workspace",isDirectory:true)
     let state=CompanionState(startClock:false,preferences:nil,testWorkspace:path,loadArt:false)
-    guard !state.floating && !state.showMusic,state.availability[.wb]==true,state.availability[.studio]==false,state.availability[.island]==false,
-          AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
+    let visible=CGRect(x:0,y:56,width:1352,height:793)
+    let pet=MascotPlacement.frame(visible:visible)
+    let secondary=CGRect(x:1352,y:100,width:1024,height:700)
+    guard visible.contains(pet),pet.minX==12,pet.minY==68,pet.width==112,pet.height==122,
+          secondary.contains(MascotPlacement.frame(visible:secondary)),state.desktopMascot,
+          !state.floating && !state.showMusic,state.availability[.wb]==true,state.availability[.studio]==false,state.availability[.island]==false,
+          AppLocator.sellerURL.host=="seller.wildberries.ru",AppLocator(workspace:path,documents:path).artCandidates == [path.appendingPathComponent("Companion.png")],state.countdown=="05:00",!state.time().isEmpty else {return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
     state.toggleTimer()
@@ -614,10 +716,13 @@ func selfTest()->Bool {
     guard let prefs=UserDefaults(suiteName:suite) else{return false}
     defer {prefs.removePersistentDomain(forName:suite)}
     let first=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    first.floating=true
+    first.floating=true;first.desktopMascot=false
     let again=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    guard again.floating else{return false}
-    print("PASS: local clock, 5-minute countdown start/stop, optional floating preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    guard again.floating && !again.desktopMascot else{return false}
+    again.desktopMascot=true
+    let last=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
+    guard last.desktopMascot else{return false}
+    print("PASS: local clock, 5-minute countdown start/stop, transparent desktop mascot placement/default/persistence, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}
