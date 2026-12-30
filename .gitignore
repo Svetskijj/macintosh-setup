@@ -1,0 +1,39 @@
+# Build products and local data
+.DS_Store
+*.app/
+BuildCache/
+.build/
+Exports/
+TestExports*/
+*.mov
+*.mp4
+*.log
+*.zip
+*.csv.local
+*.sqlite*
+*.db
+.env*
+*.key
+*.pem
+xcuserdata/
+*.xcuserstate
+__pycache__/
+data/
+health-data/
+# Generated app artifacts, game/runtime installers and personal saves
+*.exe
+*.dll
+*.dylib
+*.dmg
+*.pkg
+*.msi
+*.pak
+*.sav
+*.bin
+
+# Local-only companion artwork
+Companion.png
+
+# Local-only visual companion / pet assets
+pet-assets/
+sprite-sheet.png

@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+P="$(cd "$(dirname "$0")" && pwd)"
+APP="$P/Macintosh Health.app"
+if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
+  echo "This build requires Apple Silicon macOS." >&2; exit 1
+fi
+mkdir -p "$P/BuildCache" "$APP/Contents/MacOS"
+cp "$P/Info.plist" "$APP/Contents/Info.plist"
+xcrun swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -module-cache-path "$P/BuildCache" -framework SwiftUI -framework AppKit "$P/Sources/MacintoshHealth.swift" -o "$APP/Contents/MacOS/MacintoshHealth"
+codesign --force --sign - "$APP"
+codesign --verify --strict "$APP"
+plutil -lint "$APP/Contents/Info.plist"
+"$APP/Contents/MacOS/MacintoshHealth" --self-test

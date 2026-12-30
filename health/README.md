@@ -1,0 +1,25 @@
+# Macintosh Health · private offline check-in
+
+A quick local self-observation diary in the same retro visual style. This is **not a medical device, diagnostic tool, score of clinical risk, or treatment recommendation**. It does not access existing medical records, suggest medication changes or send notifications.
+
+## Mac
+
+Requires Apple Silicon macOS 14+ and Swift from Xcode or Command Line Tools. In this directory run `./Build.sh` (includes a synthetic self-test) and open `Macintosh Health.app` from Finder.
+
+- Choose a mood and save: two taps. Optional energy, comfort and stress scales, generic tags and free-text notes.
+- Start/end an episode, only when you choose to record it.
+- Show a history and recent check-ins; the hide control changes presentation, not security.
+- Delete one entry or the journal with confirmation.
+- Export manually as JSON if useful. There is no automatic cloud sync or account.
+
+**Privacy:** real entries are written only after an explicit save or start action into the application's per-user Application Support directory, outside the source tree. Directory and file permissions are restricted. On mobile platforms the source requests local file protection and excludes the private folder from ordinary backup. This is not a promise of encryption on Mac: rely on your OS account protections, device lock and FileVault as appropriate. Exports are ordinary unencrypted files; keep them private and never commit them to Git. Removing the journal does not remove prior exports or system backup copies. If a data file is corrupted, the app does not silently overwrite it.
+
+Mac v1.0.1 public build passed a clean synthetic self-test (validation, save/reload, episode, JSON, 0600, delete and corrupt-data protection). The public journal uses its own directory to avoid accessing a separate installation’s history.
+
+The code does not use HealthKit, Apple Health read/write, iCloud, WatchConnectivity, external API, analytics or a server. It includes a test generating only synthetic data in a new temporary directory and cleaning it up. It contains no real journal history or sample exports.
+
+## iPhone / Apple Watch companion source
+
+The Xcode project provides SwiftUI phone and standalone watch targets via the shared `Sources/MacintoshHealth.swift`. The mobile targets require compatible iOS/watchOS SDKs and your own signing team/unique bundle ID. Open `Macintosh Health.xcodeproj`, inspect target configuration, select the device in Xcode and build through the normal signing flow. **These targets are source-only and were not compiled, installed or tested on an actual iPhone or Apple Watch.** The watches and phone use separate local journals; they do not sync to the Mac or each other. Do not disable device protection for installation.
+
+If all you need is a quick check-in right now, use built-in Apple Health > Mental Wellbeing > State of Mind on iPhone, or Mindfulness > State of Mind on Watch if available. These are separate Apple features with their own data handling; this app does not create records in them. See official [iPhone State of Mind](https://support.apple.com/en-gb/guide/iphone/iph6a6decb13/27/ios/27) and [Apple Watch State of Mind](https://support.apple.com/en-gb/guide/watch/apd7de0f5610/27/watchos/27) instructions and model/software requirements.

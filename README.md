@@ -1,2 +1,53 @@
-# macintosh-setup
-A graphite, retro Macintosh-inspired macOS setup and companion tools.
+# Macintosh Setup · retro graphite
+
+A source-only collection of independent, local utilities and a practical setup guide inspired by classic monochrome computer interfaces. It does not replace macOS, iOS or watchOS components, and is not affiliated with Apple, any game publisher, or the authors of upstream compatibility tools.
+
+[Русская версия с пошаговыми инструкциями](README.ru.md).
+
+## What's included / Состав
+
+| Component | Purpose | Status |
+|---|---|---|
+| [Macintosh Studio Native](studio/README.md) | Generate original pixel backgrounds, seamless moving previews, PNG/MOV exports and a desktop clock | Native macOS source, v1.2 public-art variant, self-test passed |
+| [Macintosh Island](island/README.md) | Floating capsule, pixel menu clock, battery, timer, activity center, manual tracker, optional Music seek/shuffle/repeat, local tool actions | macOS source, v1.4.2 |
+| [Happy Mac Companion](companion/README.md) | Small local panel, quick launchers, timer, optional current Music and audio controls | macOS source, v1.0 |
+| [Macintosh Health](health/README.md) | Private two-tap check-in and subjective journal | Mac v1.0.1 public build/self-test passed; iPhone/Watch source unbuilt |
+| [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.0 build/self-test passed; iPhone/Watch source unbuilt |
+| [Macintosh Maintenance](maintenance/README.md) | Local system facts, manual maintenance guides, native tool shortcuts and SHA-256 for one selected file | macOS source, v1.0 build/self-test passed |
+| [Pet setup](guides/pet.md) | Generic Work/Dot pet setup guide; no personal animated artwork | Manual walkthrough |
+| [System setup](guides/setup.md) | Official ways to style Mac, iPhone, Apple Watch and apps | Manual walkthrough |
+| [Gaming on Mac](gaming/README.md) | Compatibility and performance guide, anonymous case notes, safe measurement scripts | Documentation and reconstructed helpers; not a distribution of games or full ports |
+
+The native apps require a Mac and Apple development tooling. None is distributed here as a prebuilt executable, installer or signed App Store app. No app installation changes system protections; no root privileges, jailbreak, DRM bypass or private account data is part of this project.
+
+## Быстрый старт
+
+1. Download or clone this repository into a writable folder on an Apple Silicon Mac. Keep personal notes, account data, health exports and game saves outside the repository.
+2. Install Xcode Command Line Tools through Apple's standard installer (`xcode-select --install` if missing).
+3. From Terminal, use the relevant build script:
+
+```bash
+cd studio && ./Build.sh
+# or, separately from the repository root:
+cd island && ./build.sh
+# or:
+cd health && ./Build.sh
+# or:
+cd companion && ./build.sh
+# or:
+cd system-care && ./Build.sh
+# or:
+cd maintenance && ./build.sh
+```
+
+Open the respective generated `.app` from Finder. These apps use local ad-hoc signing; do not disable Gatekeeper or change security policy. If Xcode, the required SDK or the required permissions are missing, use the documented configuration-only alternative.
+
+Studio includes newly generated, non-system original geometric artwork, not the Apple Macintosh wallpaper or a personal avatar. The public variant has intentionally different artwork from one-off local experiments. Island and Health do not need that artwork. Apple’s built-in wallpaper remains in the operating system.
+
+## Verification
+
+The source-only public versions of all six Mac utilities were compiled in separate temporary folders on an Apple Silicon Mac and passed their synthetic self-tests; no live app UI, actual music, actual user caches or actual health data was used in these rebuilds. Studio uses new original scenes, Health has generalized preset labels and a separate data folder, Companion and Island use generic source-tree locators. System Care and Maintenance use only explicit read-only diagnostics and test fixtures. See each component’s verification and reproduce the Mac tests locally. A portable audit can check package contents, plist syntax, shell and Python syntax, original asset decoding and synthetic benchmark helper behavior without macOS. iPhone and watchOS Health/System Care code is an unbuilt companion prototype, not a released mobile app.
+
+See [verification notes](guides/verification.md) and each component guide for boundaries. Do not copy actual journal exports, game files, screenshots of private accounts, or identity-bearing backups into a fork. All upstream services and marks belong to their respective owners; use only the resources you are licensed to use.
+
+The maintenance utilities do not replace Mole, OnyX or Ghost Buster; they deliberately do not clean, repair, remove applications, clear cookies, kill processes or change system security. Keep existing tools if you use their additional functions. See the [complete verification scope](guides/verification.md).

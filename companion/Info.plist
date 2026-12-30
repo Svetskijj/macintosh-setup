@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>HappyMacCompanion</string>
+<key>CFBundleIdentifier</key><string>local.happymac.companion.public</string>
+<key>CFBundleName</key><string>Happy Mac Companion</string>
+<key>CFBundleDisplayName</key><string>Happy Mac Companion</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>Показывать и управлять текущей песней только после включения «Музыка и звук» и явного действия пользователя.</string>
+</dict></plist>
