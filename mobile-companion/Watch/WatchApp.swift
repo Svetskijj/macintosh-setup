@@ -4,6 +4,8 @@ import SwiftUI
     @StateObject private var model = TimerModel()
     @State private var controlsVisible=false
     @State private var toolboxVisible=false
+    @State private var toolboxPage:ToolPage = .calc
+    @State private var toolboxNavigationToken=UUID()
     @State private var settingsVisible=false
     @State private var playgroundVisible=false
     @State private var calendarVisible=false
@@ -13,9 +15,12 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             ScrollView {
+                Button {toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true} label:{
+                    GraphiteLiveClock(compact:true,showSettings:false)
+                }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
                 MobilePetScreen(model:model,controlsVisible:$controlsVisible)
                     .preferredColorScheme(.dark)
-                Button {toolboxVisible=true} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
+                Button {toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true} label:{Label("Инструменты",systemImage:"wrench.and.screwdriver").font(.caption2)}
                     .accessibilityLabel("Открыть инструменты")
                 Button {settingsVisible=true} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
                 Button {playgroundVisible=true} label:{Label("Игры",systemImage:"gamecontroller").font(.caption2)}
@@ -34,14 +39,15 @@ import SwiftUI
             .onOpenURL { url in
                 switch MobileRoute.parse(url,expectedScheme:"macintoshwatch") {
                 case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()
-                case .toolbox: toolboxVisible=true
+                case .toolbox: toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true
+                case .clock: calendarVisible=false; playgroundVisible=false;controlsVisible=false;toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true
                 case .calendar: toolboxVisible=false; playgroundVisible=false; controlsVisible=false; calendarVisible=true
                 case .pet: toolboxVisible=false; calendarVisible=false; controlsVisible=false; playgroundVisible=true
                 case nil:break
                 }
             }
             .sheet(isPresented:$toolboxVisible) {
-                EmbeddedToolboxView()
+                EmbeddedToolboxView(initialPage:toolboxPage).id(toolboxNavigationToken)
             }
         }
     }

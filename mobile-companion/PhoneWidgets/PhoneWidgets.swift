@@ -6,6 +6,7 @@ private let launchURL = URL(string: "macintoshcompanion://timer")!
 private let toolsURL = URL(string: "macintoshcompanion://toolbox")!
 private let calendarURL = URL(string:"macintoshcompanion://calendar")!
 private let petURL = URL(string:"macintoshcompanion://pet")!
+private let clockURL = URL(string:"macintoshcompanion://clock")!
 
 struct Countdown: View {
     let state: SessionActivity.ContentState
@@ -395,6 +396,34 @@ struct PhoneToolsWidget:Widget {
         .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
+
+struct PhoneClockEntry:TimelineEntry {let date:Date}
+struct PhoneClockProvider:TimelineProvider {
+    func placeholder(in context:Context)->PhoneClockEntry {PhoneClockEntry(date:.now)}
+    func getSnapshot(in context:Context,completion:@escaping(PhoneClockEntry)->Void){completion(placeholder(in:context))}
+    func getTimeline(in context:Context,completion:@escaping(Timeline<PhoneClockEntry>)->Void){
+        let plan=ClockWidgetPlan.entries(from:Date(),systemLive:ClockWidgetPlan.supportsSystemLiveTime)
+        completion(Timeline(entries:plan.dates.map{PhoneClockEntry(date:$0)},policy:.after(plan.reload)))
+    }
+}
+struct PhoneClockWidgetView:View {
+    @Environment(\.widgetFamily) private var family
+    let date:Date
+    var body:some View {
+        RetroClockWidgetFace(family:family,snapshot:date)
+            .widgetURL(clockURL).containerBackground(.black,for:.widget)
+    }
+}
+struct PhoneClockWidget:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshPhoneClock",provider:PhoneClockProvider()){entry in
+            PhoneClockWidgetView(date:entry.date)
+        }
+        .configurationDisplayName("Macintosh Clock")
+        .description("Системное время. На iOS 18 / watchOS 11 и новее Apple обновляет его автоматически; на старых версиях это обозначенный снимок времени. Нажми для открытия часов.")
+        .supportedFamilies([.systemSmall,.systemMedium,.accessoryCircular,.accessoryRectangular,.accessoryInline])
+    }
+}
 @main struct PhoneWidgetBundle: WidgetBundle {
-    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget(); PhoneToolsWidget(); PhonePetWidget() }
+    var body: some Widget { MacintoshLive(); PhoneLauncher(); RetroCalendarWidget(); PhoneToolsWidget(); PhonePetWidget(); PhoneClockWidget() }
 }

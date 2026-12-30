@@ -8,9 +8,9 @@ let ink=Color(red:0.11,green:0.12,blue:0.13)
 let slate=Color(red:0.19,green:0.20,blue:0.21)
 let paper=Color(red:0.89,green:0.90,blue:0.87)
 enum ToolPage:String,CaseIterable,Identifiable {
-    case calc="Счёт",clock="Время",convert="Единицы",notes="Блокнот",date="Дата"
+    case calc="Счёт",clock="Часы",convert="Единицы",notes="Блокнот",date="Дата"
     var id:String{rawValue}
-    var icon:String{switch self{case .calc:return "plus.forwardslash.minus";case .clock:return "timer";case .convert:return "arrow.left.arrow.right";case .notes:return "note.text";case .date:return "calendar"}}
+    var icon:String{switch self{case .calc:return "plus.forwardslash.minus";case .clock:return "clock";case .convert:return "arrow.left.arrow.right";case .notes:return "note.text";case .date:return "calendar"}}
 }
 #if !os(watchOS)
 struct ScratchpadDocument:FileDocument {
@@ -88,7 +88,7 @@ struct EmbeddedToolboxView:View {
             }
         }.padding(10).foregroundStyle(paper).background(ink.ignoresSafeArea()).preferredColorScheme(.dark)
         .onChange(of:phase){new in if new == .active{tick()}}
-        .task(id:phase == .active && page == .clock){guard phase == .active && page == .clock else{return};tick();while !Task.isCancelled{if watch.running || timer.clock.running{tick()};do {try await Task.sleep(nanoseconds:500_000_000)} catch {return}}}
+        .task(id:phase == .active && page == .clock && (watch.running || timer.clock.running)){guard phase == .active && page == .clock && (watch.running || timer.clock.running) else{return};tick();while !Task.isCancelled{tick();do {try await Task.sleep(nanoseconds:500_000_000)} catch {return}}}
     }
     func tick(){let now=ProcessInfo.processInfo.systemUptime;self.now=now;timer.update(at:now)}
     var calculator:some View {
@@ -103,6 +103,8 @@ struct EmbeddedToolboxView:View {
     }
     var clocks:some View {
         VStack(alignment:.leading,spacing:10){
+            GraphiteLiveClock()
+            Divider()
             Text("СЕКУНДОМЕР").font(.system(.caption,design:.monospaced))
             Text(ElapsedClock.format(watch.elapsed(at:now))).font(.system(.title2,design:.monospaced)).monospacedDigit()
             HStack{Button(watch.running ? "Пауза":"Старт"){watch.toggle(at:ProcessInfo.processInfo.systemUptime);tick()};Button("Сброс"){watch.reset()}}
@@ -185,6 +187,83 @@ struct EmbeddedToolboxView:View {
             DatePicker("Выбрать дату",selection:$date,displayedComponents:.date).datePickerStyle(.graphical)
             #endif
             Text("Локальная дата. Без чтения событий.").font(.caption)
+        }
+    }
+}
+
+
+// MARK: - Macintosh live foreground clock
+struct GraphiteClockFace:View {
+    let date:Date
+    let format:GraphiteClockFormat
+    let seconds:Bool
+    let compact:Bool
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    private var display:String {
+        var c=calendar;c.timeZone=timeZone
+        return GraphiteClockMath.text(at:date,format:format,seconds:seconds,calendar:c,locale:locale)
+    }
+    private var clockSize:CGFloat {
+        #if os(watchOS)
+        compact ? 19:32
+        #else
+        compact ? 25:54
+        #endif
+    }
+    var body:some View {
+        VStack(spacing:compact ? 2:6) {
+            HStack(spacing:6) {
+                Image(systemName:"clock").font(.caption2)
+                Text("MACINTOSH CLOCK").font(.custom("GraphitePixelDisplay-Regular",size:compact ? 11:14,relativeTo:.caption))
+            }.foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+            Text(display)
+                .font(.custom("GraphitePixelDisplay-Regular",size:clockSize,relativeTo:.largeTitle))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.40)
+                .frame(maxWidth:.infinity).accessibilityLabel("Текущее время")
+                .accessibilityValue(display)
+            Text(date,format:.dateTime.weekday(compact ? .abbreviated:.wide).day().month(.wide).year())
+                .font(.system(.caption2,design:.monospaced)).multilineTextAlignment(.center)
+                .foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.7)
+        }
+        .padding(compact ? 5:9)
+        .frame(maxWidth:.infinity)
+        .overlay(Rectangle().stroke(.primary.opacity(0.35),lineWidth:1))
+    }
+}
+struct GraphiteLiveClock:View {
+    var compact=false
+    var showSettings=true
+    @AppStorage("graphite-clock-format-v1") private var rawFormat=GraphiteClockFormat.system.rawValue
+    @AppStorage("graphite-clock-seconds-v1") private var wantsSeconds=true
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    private var format:GraphiteClockFormat{GraphiteClockFormat(rawValue:rawFormat) ?? .system}
+    // Compact main-page clock updates at minute boundaries only. In dim/Always-On
+    // mode and background, seconds aren't drawn. Timeline is mounted only while active.
+    private var effectiveSeconds:Bool{!compact && wantsSeconds && !luminanceReduced && phase == .active}
+    var body:some View {
+        VStack(spacing:7) {
+            if phase == .active {
+                TimelineView(.periodic(from:GraphiteClockMath.tickOrigin(at:.now,seconds:effectiveSeconds),by:effectiveSeconds ? 1:60)) { context in
+                    GraphiteClockFace(date:context.date,format:format,seconds:effectiveSeconds,compact:compact)
+                }.id(effectiveSeconds)
+            } else {
+                GraphiteClockFace(date:Date(),format:format,seconds:false,compact:compact)
+            }
+            if showSettings && !compact {
+                Picker("Формат",selection:$rawFormat) {
+                    ForEach(GraphiteClockFormat.allCases){choice in Text(choice.title).tag(choice.rawValue)}
+                }
+                #if os(watchOS)
+                .pickerStyle(.navigationLink)
+                #else
+                .pickerStyle(.segmented)
+                #endif
+                Toggle("Секунды",isOn:$wantsSeconds).font(.caption)
+                Text("Текущее время устройства. Секунды только в открытом активном приложении.").font(.caption2).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ private let launchURL = URL(string: "macintoshwatch://timer")!
 private let toolsURL = URL(string:"macintoshwatch://toolbox")!
 private let calendarURL = URL(string:"macintoshwatch://calendar")!
 private let petURL = URL(string:"macintoshwatch://pet")!
+private let clockURL = URL(string:"macintoshwatch://clock")!
 struct WatchEntry: TimelineEntry { let date: Date }
 struct WatchProvider: TimelineProvider {
     func placeholder(in context: Context) -> WatchEntry { WatchEntry(date: .now) }
@@ -77,6 +78,34 @@ struct WatchPet:Widget {
         .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
     }
 }
+
+struct WatchClockEntry:TimelineEntry {let date:Date}
+struct WatchClockProvider:TimelineProvider {
+    func placeholder(in context:Context)->WatchClockEntry {WatchClockEntry(date:.now)}
+    func getSnapshot(in context:Context,completion:@escaping(WatchClockEntry)->Void){completion(placeholder(in:context))}
+    func getTimeline(in context:Context,completion:@escaping(Timeline<WatchClockEntry>)->Void){
+        let plan=ClockWidgetPlan.entries(from:Date(),systemLive:ClockWidgetPlan.supportsSystemLiveTime)
+        completion(Timeline(entries:plan.dates.map{WatchClockEntry(date:$0)},policy:.after(plan.reload)))
+    }
+}
+struct WatchClockWidgetView:View {
+    @Environment(\.widgetFamily) private var family
+    let date:Date
+    var body:some View {
+        RetroClockWidgetFace(family:family,snapshot:date)
+            .widgetURL(clockURL).containerBackground(.black,for:.widget)
+    }
+}
+struct WatchClockWidget:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"MacintoshWatchClock",provider:WatchClockProvider()){entry in
+            WatchClockWidgetView(date:entry.date)
+        }
+        .configurationDisplayName("Macintosh Clock")
+        .description("Системное время. На iOS 18 / watchOS 11 и новее Apple обновляет его автоматически; на старых версиях это обозначенный снимок времени. Нажми для открытия часов.")
+        .supportedFamilies([.accessoryCircular,.accessoryRectangular,.accessoryInline])
+    }
+}
 @main struct WatchWidgetBundle: WidgetBundle {
-    var body: some Widget { WatchGlance(); WatchCalendar(); WatchTools(); WatchPet() }
+    var body: some Widget { WatchGlance(); WatchCalendar(); WatchTools(); WatchPet(); WatchClockWidget() }
 }

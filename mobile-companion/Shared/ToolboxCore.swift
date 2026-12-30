@@ -83,3 +83,33 @@ enum ScratchpadTransfer {
         return try validate(current+join+incoming)
     }
 }
+
+// Real local wall-clock readout; no timer arithmetic, network or personal data.
+enum GraphiteClockFormat:String,CaseIterable,Identifiable {
+    case system, h24, h12
+    var id:String{rawValue}
+    var title:String{switch self{case .system:"Система";case .h24:"24 ч";case .h12:"12 ч"}}
+}
+enum GraphiteClockMath {
+    static func text(at date:Date,format:GraphiteClockFormat,seconds:Bool,calendar:Calendar = .autoupdatingCurrent,locale:Locale = .autoupdatingCurrent)->String {
+        if format == .system {
+            return date.formatted(Date.FormatStyle(date:.omitted,time:seconds ? .standard:.shortened,
+                                                  locale:locale,calendar:calendar,timeZone:calendar.timeZone))
+        }
+        let parts=calendar.dateComponents([.hour,.minute,.second],from:date)
+        let h=parts.hour ?? 0, m=parts.minute ?? 0, s=parts.second ?? 0
+        let hour=format == .h24 ? h : (h%12==0 ? 12:h%12)
+        var value=String(format:"%02d:%02d",hour,m)
+        if seconds {value+=String(format:":%02d",s)}
+        if format == .h12 {
+            var c=calendar;c.locale=locale
+            let period=h<12 ? c.amSymbol:c.pmSymbol
+            value+=" "+(period.isEmpty ? (h<12 ? "AM":"PM"):period)
+        }
+        return value
+    }
+    static func tickOrigin(at date:Date,seconds:Bool)->Date {
+        let step=seconds ? 1.0:60.0
+        return Date(timeIntervalSince1970:floor(date.timeIntervalSince1970/step)*step)
+    }
+}

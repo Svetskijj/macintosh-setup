@@ -60,3 +60,7 @@ expect(MobileRoute.parse(URL(string:"macintoshcompanion://calendar")!,expectedSc
 expect(MobileRoute.parse(URL(string:"macintoshwatch://pet")!,expectedScheme:"macintoshwatch") == .pet,"watch pet widget route")
 expect(MobileRoute.parse(URL(string:"macintoshwatch://calendar?events=all")!,expectedScheme:"macintoshwatch")==nil,"calendar payload rejected")
 expect(MobileRoute.parse(URL(string:"macintoshcompanion://pet#state")!,expectedScheme:"macintoshcompanion")==nil,"pet fragment rejected")
+
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://clock")!,expectedScheme:"macintoshcompanion") == .clock,"phone clock widget route")
+expect(MobileRoute.parse(URL(string:"macintoshwatch://clock")!,expectedScheme:"macintoshwatch") == .clock,"watch clock widget route")
+expect(MobileRoute.parse(URL(string:"macintoshcompanion://clock?set=999")!,expectedScheme:"macintoshcompanion")==nil,"clock payload rejected")

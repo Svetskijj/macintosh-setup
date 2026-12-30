@@ -242,3 +242,118 @@ struct RetroAccessoryDate:View {
         .accessibilityHint("Открыть календарь")
     }
 }
+
+
+// MARK: - System-backed Macintosh wall-clock widget
+enum ClockWidgetPlan {
+    static var supportsSystemLiveTime:Bool {
+        if #available(iOS 18.0,watchOS 11.0,macOS 15.0,*) {return true}
+        return false
+    }
+    static func entries(from now:Date,systemLive:Bool,calendar:Calendar = .autoupdatingCurrent)->(dates:[Date],reload:Date) {
+        if systemLive {return AccessoryDatePlan.entries(from:now,calendar:calendar)}
+        // Older OS: bounded, labelled snapshots. WidgetKit controls actual delivery.
+        let minute=calendar.dateInterval(of:.minute,for:now)?.start ?? now
+        let next=calendar.date(byAdding:.minute,value:15-calendar.component(.minute,from:minute)%15,to:minute) ?? now.addingTimeInterval(900)
+        let dates=[now]+(0..<16).compactMap{calendar.date(byAdding:.minute,value:15*$0,to:next)}
+        let reload=calendar.date(byAdding:.minute,value:16*15,to:next) ?? next.addingTimeInterval(16*900)
+        return (dates,reload)
+    }
+}
+struct SystemClockWidgetText:View {
+    let snapshot:Date
+    var body:some View {
+        // Apple documents currentDate as genuinely updating with the system clock
+        // since iOS 18/watchOS 11, including automatic reduced-luminance handling.
+        if #available(iOS 18.0,watchOS 11.0,macOS 15.0,*) {
+            Text(.currentDate,format:.dateTime.hour().minute())
+        } else {
+            Text(snapshot,style:.time)
+        }
+    }
+}
+struct RetroClockWidgetFace:View {
+    let family:WidgetFamily
+    let snapshot:Date
+    private var modeText:String{ClockWidgetPlan.supportsSystemLiveTime ? "MAC CLOCK":"Снимок"}
+    private var homeSize:CGFloat {
+        #if os(watchOS)
+        27
+        #else
+        family == .systemMedium ? 37:27
+        #endif
+    }
+    var body:some View {
+        Group {
+            switch family {
+            case .accessoryInline:
+                if #available(iOS 18.0,watchOS 11.0,macOS 15.0,*) {
+                    Text(.currentDate,format:.dateTime.hour().minute())
+                } else {
+                    Text("Снимок \(snapshot,style:.time)")
+                }
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    VStack(spacing:1) {
+                        Image(systemName:"clock").font(.system(size:10,weight:.medium))
+                        SystemClockWidgetText(snapshot:snapshot)
+                            .font(.system(size:12,weight:.bold,design:.monospaced))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
+                            .frame(width:50,alignment:.center)
+                            .widgetAccentable()
+                        Text(modeText).font(.system(size:6,design:.monospaced)).lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }.padding(2)
+                }
+            case .accessoryRectangular:
+                HStack(spacing:7) {
+                    RetroClockGlyph().frame(width:27,height:27)
+                    VStack(alignment:.leading,spacing:2) {
+                        SystemClockWidgetText(snapshot:snapshot)
+                            .font(.system(size:24,weight:.bold,design:.monospaced))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                            .widgetAccentable()
+                        Text(modeText).font(.system(.caption2,design:.monospaced))
+                            .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                }
+            default:
+                VStack(alignment:.leading,spacing:6) {
+                    HStack(spacing:5){RetroClockGlyph().frame(width:24,height:24);Text("MACINTOSH CLOCK").font(.system(.caption2,design:.monospaced).weight(.bold))}
+                    SystemClockWidgetText(snapshot:snapshot)
+                        .font(.system(size:homeSize,weight:.bold,design:.monospaced))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.52)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .widgetAccentable()
+                    if #available(iOS 18.0,watchOS 11.0,macOS 15.0,*) {
+                        Text(.currentDate,format:.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                            .font(.system(.caption,design:.monospaced))
+                    } else {Text(snapshot,format:.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                            .font(.system(.caption,design:.monospaced))}
+                    Text(modeText).font(.system(.caption2,design:.monospaced)).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+            }
+        }.accessibilityElement(children:.combine).accessibilityHint("Открыть Macintosh Clock")
+    }
+}
+/// Original pixel clock mark; distinct from the continuously rendered time text.
+struct RetroClockGlyph:View {
+    var body:some View {
+        Canvas {ctx,size in
+            let rows=[
+                "................",".....######.....","...##......##...","..#..........#..",
+                ".#.....##.....#.",".#.....##.....#.",".#.....##.....#.",".#.....##.....#.",
+                ".#.....#####..#.",".#.......###..#.",".#............#.","..#..........#..",
+                "...##......##...",".....######.....","................","................"]
+            let px=min(size.width,size.height)/16
+            let x0=(size.width-16*px)/2,y0=(size.height-16*px)/2
+            var path=Path()
+            for(y,row) in rows.enumerated(){for(x,c) in row.enumerated() where c=="#" {
+                path.addRect(CGRect(x:x0+CGFloat(x)*px,y:y0+CGFloat(y)*px,width:px,height:px))
+            }}
+            ctx.fill(path,with:.foreground)
+        }.accessibilityHidden(true)
+    }
+}

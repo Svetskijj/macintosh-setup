@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.15 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.16 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -108,4 +108,8 @@ Dedicated neutral pixel Date, Timer, Tools and Happy Mac accessory widgets, incl
 
 Macintosh Calendar / Month adds medium and large full month grid and original pixel clock snapshot; the current day is highlighted. Lock Screen date accessory remains compact. Own optional Timer Alerts default OFF, native local notification permission requested only on explicit enable; one real started deadline, pause/reset cancels its own request, no other app notifications, push or data. No live alert was triggered during verification.
 
-Verification: exact merged generic iOS/watchOS SDK builds and synthetic month/timer/accessory/alert scheduling tests passed. Official signed iPhone 0.15 installed and independently verified; Watch disconnected, retains 0.11. No real notification or permission was triggered; native user-controlled widget placement remains unverified.
+### 0.16 Macintosh Clock
+
+Foreground native Clock with 12/24/system format, optional seconds, local date, existing stopwatch and timers. Separate Macintosh Clock widget in existing extensions, native system-backed currentDate on iOS 18 / watchOS 11 or later; labelled 15-minute snapshots on older supported OS. System controls scheduling and placement; native clock not replaced.
+
+Verification: exact combined generic iOS/watchOS SDK builds and native clock/route, timer, alerts, and month regression tests PASS. Physical iPhone 0.16 installed and independently verified; Watch disconnected, retains last verified 0.11. Gallery name Macintosh Clock; use native widget customization to add. No actual widget placement or runtime system clock test.

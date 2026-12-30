@@ -7,6 +7,8 @@ import ActivityKit
     @State private var activityUnavailable = false
     @State private var controlsVisible=false
     @State private var toolboxVisible=false
+    @State private var toolboxPage:ToolPage = .calc
+    @State private var toolboxNavigationToken=UUID()
     @State private var cameraVisible=false
     @State private var videoVisible=false
     @State private var photosVisible=false
@@ -22,8 +24,11 @@ import ActivityKit
         WindowGroup {
             ScrollView {
               VStack(spacing: 12) {
+                Button {toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true} label:{
+                    GraphiteLiveClock(compact:true,showSettings:false)
+                }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
                 MobilePetScreen(model:model,controlsVisible:$controlsVisible)
-                Button {toolboxVisible=true} label:{
+                Button {toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true} label:{
                     Label("Инструменты",systemImage:"wrench.and.screwdriver")
                         .font(.system(.caption,design:.monospaced))
                         .frame(maxWidth:.infinity,minHeight:44)
@@ -59,7 +64,8 @@ import ActivityKit
             .onOpenURL { url in
                 switch MobileRoute.parse(url,expectedScheme:"macintoshcompanion") {
                 case .timer: toolboxVisible=false;controlsVisible=true;model.refresh()
-                case .toolbox: toolboxVisible=true
+                case .toolbox: toolboxPage = .calc;toolboxNavigationToken=UUID();toolboxVisible=true
+                case .clock: calendarVisible=false; playgroundVisible=false;controlsVisible=false;toolboxPage = .clock;toolboxNavigationToken=UUID();toolboxVisible=true
                 case .calendar: toolboxVisible=false; playgroundVisible=false; controlsVisible=false; calendarVisible=true
                 case .pet: toolboxVisible=false; calendarVisible=false; controlsVisible=false; playgroundVisible=true
                 case nil:break
@@ -81,7 +87,7 @@ import ActivityKit
             .sheet(isPresented:$settingsVisible){CompanionSettingsView(model:model)}
             .sheet(isPresented:$toolboxVisible) {
                 NavigationStack {
-                    EmbeddedToolboxView()
+                    EmbeddedToolboxView(initialPage:toolboxPage).id(toolboxNavigationToken)
                         .toolbar {ToolbarItem(placement:.cancellationAction){Button("Готово"){toolboxVisible=false}}}
                 }
             }
