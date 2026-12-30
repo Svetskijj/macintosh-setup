@@ -9,7 +9,7 @@ A source-only collection of independent, local utilities and a practical setup g
 | Component | Purpose | Status |
 |---|---|---|
 | [Macintosh Studio Native](studio/README.md) | Generate original pixel backgrounds, seamless moving previews, PNG/MOV exports and a desktop clock | Native macOS source, v1.3 public-art variant, self-test passed |
-| [Macintosh Island](island/README.md) | Floating capsule, compact date, pixel menu clock, CPU/battery/thermal, timer and read-only local system activity, optional Music seek/shuffle/repeat, experimental opt-in 21 monochrome Music energy bars (no exact beat/BPM), local tool actions | macOS source, v1.5.16 public beta, optional; stable 1.4.2 in Git history |
+| [Macintosh Island](island/README.md) | Floating capsule, independent centered date/time, pixel menu clock, CPU/battery/thermal, timer and read-only local system activity, optional Music seek/shuffle/repeat, experimental opt-in 21 monochrome Music energy bars (no exact beat/BPM), local tool actions | macOS source, v1.5.17 public beta, optional; stable 1.4.2 in Git history |
 | [Happy Mac Companion](companion/README.md) | Small local panel, quick launchers, timer, optional current Music and audio controls | macOS source, v1.0 |
 | [Macintosh Health](health/README.md) | Private two-tap check-in and subjective journal | Mac v1.1 public fresh-schema build/self-test passed; iPhone/Watch source unbuilt |
 | [Macintosh System Care](system-care/README.md) | Live public-system metrics and bounded, explicit read-only cache/leftover previews | Mac v1.2 clean source build/self-test; iPhone/Watch source unbuilt |

@@ -1021,6 +1021,52 @@ struct CompactCPU:View {
          .accessibilityLabel("CPU "+(percent.map{"\($0)%"} ?? "не определено")+", тепловое состояние "+ThermalLabel.text(thermal))
     }
 }
+enum CompactHeaderGeometry {
+    static func lanes(width:CGFloat)->(wing:CGFloat,center:CGFloat) {
+        let w=max(0,width)
+        let center=min(w,min(96,max(82,w*0.42)))
+        return ((w-center)/2,center)
+    }
+}
+struct CompactIslandHeader:View {
+    @ObservedObject var state:IslandState
+    var body:some View {
+        GeometryReader { proxy in
+            let lanes=CompactHeaderGeometry.lanes(width:proxy.size.width)
+            ZStack {
+                HStack(spacing:0) {
+                    HStack(spacing:5) {
+                        CompactCPU(percent:state.cpuPercent,thermal:state.thermalState,showThermal:lanes.wing>=62)
+                        if lanes.wing>=94,state.liveActivity != .idle,state.liveActivity != .music {
+                            Image(systemName:state.activityIcon).font(.system(size:10,weight:.semibold))
+                                .help(state.activityLabel).accessibilityLabel(state.activityLabel)
+                            if let value=state.liveActivity == .timer ? state.focusText:state.eventValue {
+                                Text(value).font(.system(size:9,weight:.semibold,design:.monospaced)).monospacedDigit()
+                            }
+                        }
+                    }.frame(width:lanes.wing,alignment:.leading)
+                    Color.clear.frame(width:lanes.center).allowsHitTesting(false)
+                    HStack(spacing:4) {
+                        if lanes.wing>=59 {
+                            Button(action:state.openMusicControls) {
+                                Image(systemName:"music.note").font(.system(size:11,weight:.semibold)).frame(width:16,height:19)
+                            }.buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
+                        }
+                        TinyBattery(power:state.battery)
+                    }.frame(width:lanes.wing,alignment:.trailing)
+                }
+                // Independent fixed center lane, unaffected by unequal side contents.
+                Button(action:state.togglePin) {
+                    Text(state.compactDate()+" "+state.time())
+                        .font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.9)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain).frame(width:lanes.center,height:proxy.size.height)
+                 .help("Раскрыть Macintosh Island").accessibilityLabel("Раскрыть Macintosh Island, "+state.compactDate()+" "+state.time())
+            }.foregroundStyle(silver)
+        }
+    }
+}
 struct WeekStrip: View,Equatable {
     let week:[Date]
     let day:Date
@@ -1144,23 +1190,15 @@ struct IslandView: View {
     }
     @ViewBuilder private var capsule:some View {
         if state.notchAttached && !state.expanded && state.liveActivity == .idle {
-            HStack(spacing:5) {
-                Button(action:state.togglePin) {
-                    HStack(spacing:4) {
-                        PixelFace().frame(width:13,height:13)
-                        Text(state.compactDate()+" "+state.time()).font(.system(size:10,weight:.semibold,design:.monospaced)).monospacedDigit().fixedSize()
-                    }.foregroundStyle(silver).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Раскрыть Macintosh Island")
-                 .accessibilityLabel("Раскрыть Macintosh Island, "+state.compactDate()+" "+state.time())
-                CompactCPU(percent:state.cpuPercent,thermal:state.thermalState)
-                TinyBattery(power:state.battery)
-                Button(action:state.openMusicControls){Image(systemName:"music.note").font(.system(size:12,weight:.semibold)).frame(width:17,height:20)}
-                    .buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
-            }.padding(.horizontal,6).frame(maxWidth:.infinity,maxHeight:.infinity)
-             .foregroundStyle(silver).background(Color.black,in:IslandShell(attached:true,expanded:false))
-             .clipShape(IslandShell(attached:true,expanded:false))
+            CompactIslandHeader(state:state).padding(.horizontal,6)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .background(Color.black,in:IslandShell(attached:true,expanded:false))
+                .clipShape(IslandShell(attached:true,expanded:false))
         } else {
         VStack(spacing: 9) {
+            if !state.expanded {
+                CompactIslandHeader(state:state).frame(height:22)
+            } else {
             HStack(spacing: 9) {
                 PixelFace().frame(width: 20, height: 19)
                     .scaleEffect(reduceMotion ? 1 : (state.eventPulse ? 1.08 : 1))
@@ -1188,11 +1226,6 @@ struct IslandView: View {
                  .accessibilityLabel((state.pinned ? "Открепить панель" : "Раскрыть панель") + (state.liveActivity == .idle ? "" : ": "+state.activityLabel))
                  .help(state.liveActivity == .idle ? "Нажмите, чтобы раскрыть / открепить" : state.activityLabel+" · Нажмите для подробностей")
                 Spacer(minLength: 2)
-                if !state.expanded {
-                    CompactCPU(percent:state.cpuPercent,thermal:state.thermalState,showThermal:false)
-                    Button(action:state.openMusicControls){Image(systemName:"music.note").font(.system(size:11,weight:.semibold)).frame(width:16,height:19)}
-                        .buttonStyle(.plain).help("Управление музыкой").accessibilityLabel("Открыть управление музыкой")
-                }
                 TinyBattery(power: state.battery)
                 Button { state.expanded ? state.collapse() : state.togglePin() } label: {
                     Image(systemName: state.expanded ? "chevron.up" : "chevron.down")
@@ -1207,6 +1240,7 @@ struct IslandView: View {
                 }
             }
             .frame(height: 22)
+            }
             if !state.expanded,let progress=state.liveProgress {
                 ProgressView(value:progress).progressViewStyle(.linear).tint(silver).frame(height:3).padding(.top,-4)
                     .accessibilityLabel("Текущий прогресс активности")
@@ -1749,6 +1783,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 func selfTest() -> Bool {
     let state = IslandState(startClock:false, preferences:nil)
+    for width:CGFloat in [180,224,236,275,345,390] {
+        let lanes=CompactHeaderGeometry.lanes(width:width)
+        guard lanes.wing>=0,lanes.center>0,
+              abs(lanes.wing+lanes.center/2-width/2)<0.001,
+              abs(2*lanes.wing+lanes.center-width)<0.001 else{return false}
+    }
+    let idleLanes=CompactHeaderGeometry.lanes(width:224)
+    guard idleLanes.wing>=62 else{return false}
     let cpuA=HostCPUTicks(user:100,system:200,idle:300,nice:0)
     let cpuB=HostCPUTicks(user:130,system:210,idle:350,nice:10)
     guard HostCPUTicks.percent(from:cpuA,to:cpuB)==50,HostCPUTicks.percent(from:cpuA,to:cpuA)==nil,
@@ -1950,7 +1992,7 @@ func selfTest() -> Bool {
     guard consent.rhythmEnabled,consent.showMusic,!consent.rhythmOn else{return false}
     consent.stopRhythm()
     guard !prefs.bool(forKey:"autoMusicRhythmConsent"),!consent.rhythmEnabled else{return false}
-    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, synthetic hover exit hysteresis, compact date, aggregate CPU tick delta and thermal status, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), synthetic volume/mute/route/power/network/display transitions and coalesced icon events, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history, isolated visual updates and identical-frame suppression and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
+    print("PASS: safe anchored layouts, no side-clock overlap, pin/collapse state, synthetic hover exit hysteresis, true centered date/time equal side-lane geometry, aggregate CPU tick delta and thermal status, seven-day calendar, time/date, power range, timer start/stop, synthetic Music metadata/progress (no live read), synthetic volume/mute/route/power/network/display transitions and coalesced icon events, optimization metrics, whitelisted Music command and synthetic seek bounds/stale track/repeat/shuffle, activity priority and history, safe System Care quick-action candidate paths, original pixel menu clock glyphs and preference, synthetic local rhythm energy/onset and silence expiry, five mocked HAL teardown prefixes, automatic playback-only opt-in policy and consent restore/clear (no capture), anchored smooth event pulse, separate bounded 21-scalar retro pixel-bar history, isolated visual updates and identical-frame suppression and safe notch/secondary-display anchors and center-gap full-height click-through bridge and tucked idle geometry, toggles default ON and retained across model reinitialization in private test preferences.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {
