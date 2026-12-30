@@ -1,4 +1,4 @@
-# Macintosh Mobile Companion 0.17 · iPhone / Apple Watch
+# Macintosh Mobile Companion 0.18 · iPhone / Apple Watch
 
 Самостоятельный исходный проект в едином графитовом стиле, без сторонних библиотек, закрытых API, сети, аккаунтов или чужих данных.
 
@@ -117,3 +117,15 @@ Foreground native Clock with 12/24/system format, optional seconds, local date, 
 Macintosh foreground app opens on the pet hero and secondary timer state, with a separate full timer sheet retaining the same model. Direct local module routes and one authenticated foreground AppShortcut (13 iPhone / 8 Watch module choices); Tools widget medium/large offers 6/12 independent local links. No new IDs, no automatic private data or camera access, no placed Home Screen shortcut assumed. Optional private owner-supplied art stays local; neutral source includes only original fallback.
 
 Verification: exact combined generic iOS/watchOS SDK builds and synthetic route, module metadata, timer/alert, clock and calendar regression tests PASS. Official signed physical iPhone 0.17 installed independently verified. Watch retains last verified 0.11 due disconnected transport. New display name Macintosh; no user Home Screen or shortcut placement modified. See [manual separate-icon guide](Home-Icons-Guide.txt).
+
+### 0.18 Notes and Settings
+The Toolbox Notes tab adds a local multi-note core. The separately staged Mac Toolbox 1.2 candidate uses the same format but is not installed or included in this release; existing Mac Toolbox1.1 accepts legacy JSON v1 / plain text, so single-note TXT export is a manual interchange option.
+On Watch the Notes tab supports standard watch text entry, search, pin, tags,
+archive and restore. Mac/iPhone support explicit file selection for JSON v2
+export/import, legacy v1 and UTF-8 TXT import and body-only TXT export.
+The first Notes opening copies the previous scratchpad without clearing it.
+No automatic sync, cloud entitlement, Apple Notes API, background read, or
+silent replacement. Import retains both conflicting revisions and ignores
+repeated unchanged imports; malformed or oversized data remains unchanged.
+
+Expanded own Settings: searchable app-only palette/accessibility/pet/clock/navigation options and timer alerts, 10-field strictly validated preferences import/export with preview/apply and reset of only the visual preferences. No real permission changes, account data or cross-app preference writes. Verification: exact neutral SDK builds and synthetic Settings/Notes/route/clock/timer tests passed; actual signed iPhone0.18 independently confirmed installed, Watch last verified0.11. No real notes, preferences, permissions, widget placement or UI runtime tested.

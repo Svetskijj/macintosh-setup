@@ -9,6 +9,8 @@ import AppIntents
     @StateObject private var moduleRouter=ModuleLaunchRouter.shared
     @State private var activeModule:ModuleLaunchRequest?
     @AppStorage("mobileContrast") private var highContrast=false
+    @AppStorage("home-modules-visible-v1") private var homeModules=true
+    @AppStorage("home-shortcuts-visible-v1") private var homeShortcuts=true
     private struct SyncKey: Hashable { let state: Session; let active: Bool }
     var body: some Scene {
         WindowGroup {
@@ -16,6 +18,7 @@ import AppIntents
               VStack(spacing: 14) {
                 MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                     openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                if homeModules {
                 HStack{Text("МОДУЛИ").font(.custom("GraphitePixelDisplay-Regular",size:15,relativeTo:.headline));Spacer(minLength:0)}
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:7) {
                     moduleButton("Календарь","calendar",.calendar)
@@ -27,10 +30,13 @@ import AppIntents
                     moduleButton("Инструменты","wrench.and.screwdriver",.toolbox)
                     moduleButton("Клавиатура","keyboard",.keyboard)
                     moduleButton("Бро","bubble.left.and.bubble.right",.bro)
-                    moduleButton("Настройки","gearshape",.settings)
                 }
-                ShortcutsLink()
-                Text("Отдельные значки: Команды → открыть модуль Macintosh → добавить на экран Домой.").font(.caption2).foregroundStyle(.secondary)
+                }
+                moduleButton("Настройки","gearshape",.settings)
+                if homeShortcuts {
+                    ShortcutsLink()
+                    Text("Отдельные значки: Команды → открыть модуль Macintosh → добавить на экран Домой.").font(.caption2).foregroundStyle(.secondary)
+                }
               }.padding(20)
             }
             .contentMargins(.vertical,8,for:.scrollContent)

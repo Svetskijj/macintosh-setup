@@ -67,6 +67,7 @@ enum TimerAlertAuthorization:Equatable {case allowed,quiet,notDetermined,denied
     init(backend:TimerAlertBackend,clock:@escaping()->Date={Date()}) {
         self.backend=backend;self.clock=clock
     }
+    func currentAuthorization()async->TimerAlertAuthorization {await backend.authorization()}
     func requestOnlyAfterUserEnable()async->Bool {
         let auth=await backend.authorization()
         if auth.canSchedule{return true}
@@ -144,6 +145,8 @@ enum TimerAlertAuthorization:Equatable {case allowed,quiet,notDetermined,denied
     @Published private(set) var timerAlertsEnabled:Bool
     @Published private(set) var timerAlertsBusy=false
     @Published private(set) var timerAlertStatus=""
+    @Published private(set) var timerPermissionLabel="Не проверено"
+    private var permissionCheckGeneration=0
     private let defaults: UserDefaults
     private let key = "session-v1"
     private let alertKey = "timer-alert-opt-in-v1"
@@ -165,15 +168,28 @@ enum TimerAlertAuthorization:Equatable {case allowed,quiet,notDetermined,denied
     func select(_ kind: Session.Kind) { mutate(explicit:true) { $0.select(kind) } }
     func toggle() { mutate(explicit:true) { $0.toggle(at: Date()) } }
     func reset() { mutate(explicit:true) { $0.reset() } }
+    func refreshTimerPermissionStatus()async {
+        permissionCheckGeneration &+= 1;let token=permissionCheckGeneration
+        let status=await alerts.currentAuthorization()
+        guard token==permissionCheckGeneration else{return}
+        switch status{
+        case .allowed:timerPermissionLabel="Разрешено"
+        case .quiet:timerPermissionLabel="Тихая доставка"
+        case .notDetermined:timerPermissionLabel="Не запрашивалось"
+        case .denied:timerPermissionLabel="Отключено"
+        }
+    }
     func setTimerAlertsEnabled(_ value:Bool)async {
         guard !timerAlertsBusy,value != timerAlertsEnabled else{return}
         if !value {
             timerAlertsEnabled=false;defaults.set(false,forKey:alertKey)
-            alerts.submit(.cancel,clearDelivered:true);return
+            alerts.submit(.cancel,clearDelivered:true);await refreshTimerPermissionStatus();return
         }
         // Only this explicit Settings toggle may request native permission.
         timerAlertsBusy=true;defer{timerAlertsBusy=false}
-        guard await alerts.requestOnlyAfterUserEnable() else{return}
+        let allowed=await alerts.requestOnlyAfterUserEnable()
+        await refreshTimerPermissionStatus()
+        guard allowed else{return}
         timerAlertsEnabled=true;defaults.set(true,forKey:alertKey)
         syncAlerts(explicit:false)
     }

@@ -6,12 +6,14 @@ import SwiftUI
     @State private var activeModule:ModuleLaunchRequest?
     @State private var showModules=false
     @AppStorage("mobileContrast") private var highContrast=false
+    @AppStorage("home-modules-visible-v1") private var homeModules=true
     var body: some Scene {
         WindowGroup {
             ScrollView {
                 VStack(spacing:8) {
                     MobilePetScreen(model:model,foregroundVisible:activeModule==nil,
                         openGames:{openModule(.pet)},openTimer:{openModule(.timer)},openClock:{openModule(.clock)})
+                    if homeModules {
                     Button{showModules.toggle()}label:{HStack{Text("Модули");Spacer();Image(systemName:showModules ? "chevron.up":"chevron.down")}}.font(.caption)
                     if showModules {
                         VStack(spacing:4){
@@ -19,9 +21,10 @@ import SwiftUI
                         Button {openModule(.calendar)} label:{Label("Календарь",systemImage:"calendar").font(.caption2)}
                         Button {openModule(.reminders)} label:{Label("Напоминания",systemImage:"checklist").font(.caption2)}
                         Button {openModule(.bro)} label:{Label("Бро",systemImage:"bubble.left.and.bubble.right").font(.caption2)}
-                        Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
                         }
                     }
+                    }
+                    Button {openModule(.settings)} label:{Label("Настройки",systemImage:"gearshape").font(.caption2)}
                 }
             }.preferredColorScheme(.dark)
             .background(highContrast ? Color.black : Color(red:0.075,green:0.08,blue:0.09))

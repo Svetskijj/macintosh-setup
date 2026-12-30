@@ -113,6 +113,7 @@ struct GenericPixelPet: View {
 struct MobilePetView: View {
     let pose:MobilePetPose
     let animationAllowed:Bool
+    let tapShowsMode:Bool
     let action:()->Void
     @StateObject private var artwork=MobilePetArtwork()
     @State private var visible=false
@@ -140,14 +141,14 @@ struct MobilePetView: View {
                 #endif
                 .accessibilityHidden(true)
                 #if !os(watchOS)
-                Text("Коснись для игр").font(.caption2).foregroundStyle(.secondary)
+                Text(tapShowsMode ? "Коснись для выбора режима":"Коснись для игр").font(.caption2).foregroundStyle(.secondary)
                 #endif
             }
             .frame(minWidth:44,minHeight:44)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Питомец · "+pose.label)
-        .accessibilityHint("Открыть игры с питомцем")
+        .accessibilityHint(tapShowsMode ? "Открыть выбор режима":"Открыть игры с питомцем")
         .onAppear {visible=true}
         .onDisappear {visible=false;frame=0}
         .task(id:AnimationKey(pose:pose.rawValue,enabled:animate)) {
@@ -218,6 +219,11 @@ struct MobilePetScreen: View {
     @State private var mode:MobilePetMode = .automatic
     @State private var petMenu=false
     @AppStorage("petShowStatusStrip") private var statusStrip=true
+    @AppStorage("pet-default-mode-v1") private var defaultModeRaw="automatic"
+    @AppStorage("pet-tap-action-v1") private var tapRaw="games"
+    @AppStorage("home-clock-visible-v1") private var homeClock=true
+    private var defaultMode:MobilePetMode{MacintoshPreferenceSnapshot.mode(defaultModeRaw)}
+    private var tapShowsMode:Bool{MacintoshPreferenceSnapshot.tap(tapRaw)=="mode"}
     @Environment(\.scenePhase) private var phase
     private var pose:MobilePetPose {
         .choose(active:phase == .active,level:status.batteryLevel,
@@ -227,12 +233,15 @@ struct MobilePetScreen: View {
     var body:some View {
         VStack(spacing:8) {
             PetFirstHero(poseLabel:pose.label,modeLabel:mode.label,openGames:openGames,openMode:{petMenu=true}) {
-                MobilePetView(pose:pose,animationAllowed:foregroundVisible,action:openGames)
+                MobilePetView(pose:pose,animationAllowed:foregroundVisible,tapShowsMode:tapShowsMode,
+                    action:{if tapShowsMode{petMenu=true}else{openGames()}})
             }
             if statusStrip && foregroundVisible {DeviceStatusStrip(model:status)}
-            Button(action:openClock) {
-                GraphiteLiveClock(compact:true,showSettings:false)
-            }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
+            if homeClock {
+                Button(action:openClock) {
+                    GraphiteLiveClock(compact:true,showSettings:false)
+                }.buttonStyle(.plain).accessibilityHint("Открыть Macintosh Clock")
+            }
             Button(action:openTimer) {timerSummary}
                 .buttonStyle(.plain).accessibilityHint("Открыть управление таймером")
         }
@@ -244,16 +253,17 @@ struct MobilePetScreen: View {
         } message:{
             Text("В автоматическом режиме питомец реагирует на реальное состояние устройства и таймера. Активный фокус и низкий заряд имеют приоритет.")
         }
+        .onChange(of:defaultModeRaw,initial:true){_,_ in mode=defaultMode}
         .task(id:mode) {
             guard mode == .exercise else{return}
             do {try await Task.sleep(nanoseconds:30_000_000_000)} catch {return}
             guard !Task.isCancelled,mode == .exercise else{return}
-            mode = .automatic
+            mode = defaultMode
         }
         .onChange(of:foregroundVisible){_,visible in if visible {model.refresh()}}
         .onChange(of:phase){_,value in
             if value == .active {model.refresh()}
-            else if mode == .exercise {mode = .automatic}
+            else if mode == .exercise {mode = defaultMode}
         }
     }
     private var timerSummary:some View {
