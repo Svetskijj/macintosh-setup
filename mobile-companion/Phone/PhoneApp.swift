@@ -5,16 +5,13 @@ import ActivityKit
     @StateObject private var model = TimerModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var activityUnavailable = false
+    @State private var controlsVisible=false
     private struct SyncKey: Hashable { let state: Session; let active: Bool }
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 12) {
                 Spacer()
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 40, weight: .light))
-                    .accessibilityHidden(true)
-                DeviceStatusStrip()
-                TimerView(model: model)
+                MobilePetScreen(model:model,controlsVisible:$controlsVisible)
                 if activityUnavailable || !ActivityAuthorizationInfo().areActivitiesEnabled {
                     Text("Таймер работает. Live Activity недоступна на этом устройстве или отключена.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -25,21 +22,29 @@ import ActivityKit
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(red: 0.075, green: 0.08, blue: 0.09))
             .preferredColorScheme(.dark)
-            .onOpenURL { _ in model.refresh() }
+            .onOpenURL { _ in controlsVisible=true; model.refresh() }
             .task(id: SyncKey(state: model.state, active: scenePhase == .active)) {
                 guard scenePhase == .active else { return }
+                model.refresh()
+                guard !Task.isCancelled else { return }
                 await synchronize(model.state)
             }
         }
     }
 
     @MainActor private func synchronize(_ snapshot: Session) async {
+        // A foreground task can start before a child view receives scenePhase.
+        // Reconcile and reject an expired running session before requesting activity.
+        if snapshot.phase == .running && !snapshot.eligibleForLiveActivity(at: Date()) {
+            model.refresh()
+            return
+        }
         let state = SessionActivity.ContentState(
             end: snapshot.end, remaining: snapshot.seconds(at: Date()),
             duration: snapshot.duration, paused: snapshot.phase == .paused)
         activityUnavailable = false
         let content = ActivityContent(state: state, staleDate: snapshot.end)
-        let active = snapshot.phase == .running || snapshot.phase == .paused
+        let active = snapshot.eligibleForLiveActivity(at: Date())
         for activity in Activity<SessionActivity>.activities {
             guard !Task.isCancelled, snapshot == model.state else { return }
             if !active || activity.attributes.sessionID != snapshot.id {
@@ -51,7 +56,7 @@ import ActivityKit
         if let activity = existing.first {
             await activity.update(content)
             for duplicate in existing.dropFirst() { await duplicate.end(nil, dismissalPolicy: .immediate) }
-        } else if snapshot.phase == .running {
+        } else if snapshot.phase == .running, snapshot.eligibleForLiveActivity(at: Date()) {
             do {
                 _ = try Activity<SessionActivity>.request(
                     attributes: SessionActivity(sessionID: snapshot.id, symbol: snapshot.kind.symbol),

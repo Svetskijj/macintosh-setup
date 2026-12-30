@@ -42,3 +42,11 @@ sprite-sheet.png
 pixel-icons/iPhone-PNG-1024/
 pixel-icons/Mac-ICNS/
 pixel-icons/Preview*.png
+
+# Optional personal artwork and isolated mobile builds; never commit these
+CompanionAtlas/
+PrivateMascotAssets/
+**/BuildPhone/
+**/BuildWatch/
+latest-build-location.txt
+latest-pet-build-location.txt

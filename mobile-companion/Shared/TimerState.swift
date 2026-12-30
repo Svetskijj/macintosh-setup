@@ -26,6 +26,9 @@ struct Session: Codable, Hashable, Sendable {
         guard phase == .running, let end else { return remaining }
         return max(0, min(duration, Int(ceil(min(Double(duration), max(0, end.timeIntervalSince(now)))))))
     }
+    func eligibleForLiveActivity(at now: Date) -> Bool {
+        (phase == .running || phase == .paused) && seconds(at: now) > 0
+    }
     mutating func reconcile(at now: Date) {
         if phase == .running && seconds(at: now) == 0 { phase = .finished; remaining = 0; end = nil }
     }

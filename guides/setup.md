@@ -43,7 +43,7 @@ The goal is a coherent monochrome, pixel-inspired visual system, practical short
 
 ## 5. System monitoring and care
 
-Use [System Care](../system-care/README.md) for live aggregated CPU, memory, disk, battery, thermal state, connection status and explicit read-only previews. A candidate cache folder is not proof of waste or safety; no files are removed. [Maintenance](../maintenance/README.md) provides fixed native tool shortcuts, safe system facts, manual guides and a streaming SHA-256 check of one explicitly selected file. Neither tool is a full substitute for Mole, OnyX or Ghost Buster. Existing tools stay intact; verify backups before any First Aid or manual maintenance. The apps never clean browser sessions, hidden files or user data automatically.
+Use [System Care](../system-care/README.md) for live aggregated CPU, memory, disk, battery, thermal state, connection status and explicit read-only previews. A candidate cache folder is not proof of waste or safety; general previews never remove files. Care 1.3 separately allows a confirmed, revalidated move to Trash only of the project's own known compiler BuildCache; never use preview results for cleanup. [Maintenance](../maintenance/README.md) provides fixed native tool shortcuts, safe system facts, manual guides and a streaming SHA-256 check of one explicitly selected file. Neither tool is a full substitute for Mole, OnyX or Ghost Buster. Existing tools stay intact; verify backups before any First Aid or manual maintenance. The apps never clean browser sessions, hidden files or user data automatically.
 
 For a visual companion in ChatGPT Work or Dot, see [generic pet setup](pet.md); personal art is separate.
 
@@ -53,4 +53,4 @@ Quit each custom utility normally and remove its locally generated app bundle us
 
 ## Optional independent mobile timer
 
-[Mobile Companion 0.4](../mobile-companion/README.md) provides a local focus/break timer and its own ActivityKit Live Activity, plus launcher widgets. It does not replace iOS Dynamic Island, Apple Watch faces, or other apps. Requires full Xcode, your signing team and device verification; the mobile builds remain unverified. Watch and iPhone timers are separate.
+[Mobile Companion 0.5](../mobile-companion/README.md) provides a small local pet with a generic fallback plus a focus/break timer and its own ActivityKit Live Activity, plus launcher widgets. It does not replace iOS Dynamic Island, Apple Watch faces, or other apps. Requires full Xcode, your signing team and device verification; unsigned generic simulator SDK builds passed, physical installation and runtime behavior remain unverified. Watch and iPhone timers are separate.

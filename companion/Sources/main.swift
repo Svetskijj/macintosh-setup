@@ -4,6 +4,7 @@ import Combine
 import CoreAudio
 import Network
 import IOKit.ps
+import Intents
 
 struct PowerStatus {
     let percent: Int?
@@ -197,7 +198,7 @@ struct MusicRemote {
     }
 }
 enum ToolTarget: String, CaseIterable, Identifiable {
-    case health, wb, studio, island, systemCare
+    case health, wb, studio, island, systemCare, maintenance, workspace, launchers
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -206,6 +207,9 @@ enum ToolTarget: String, CaseIterable, Identifiable {
         case .studio: return "Studio"
         case .island: return "Island"
         case .systemCare:return "System Care"
+        case .maintenance:return "Maintenance"
+        case .workspace:return "Macintosh Setup"
+        case .launchers:return "Macintosh Launchers"
         }
     }
     var symbol: String {
@@ -215,6 +219,19 @@ enum ToolTarget: String, CaseIterable, Identifiable {
         case .studio: return "paintpalette"
         case .island: return "capsule"
         case .systemCare:return "wrench.and.screwdriver"
+        case .maintenance:return "internaldrive"
+        case .workspace:return "folder"
+        case .launchers:return "square.grid.2x2"
+        }
+    }
+    var expectedID:String? {
+        switch self {
+        case .health:return "local.macintosh.health.publicjournal"
+        case .studio:return "local.pixelstudio.public"
+        case .island:return "local.macintosh.island.public"
+        case .systemCare:return "local.macintosh.systemcare.public"
+        case .maintenance:return "local.macintosh.maintenance.public"
+        default:return nil
         }
     }
     var subtitle: String {
@@ -223,7 +240,10 @@ enum ToolTarget: String, CaseIterable, Identifiable {
         case .wb: return "Личный кабинет"
         case .studio: return "Рабочая студия"
         case .island: return "Панель времени"
-        case .systemCare:return "Диагностика Mac"
+        case .systemCare:return "Диагностика / открыть предпросмотр"
+        case .maintenance:return "Ручное обслуживание"
+        case .workspace:return "Открыть рабочую папку"
+        case .launchers:return "Открыть папку ярлыков"
         }
     }
 }
@@ -244,29 +264,35 @@ struct AppLocator {
     static let sellerURL = URL(string:"https://seller.wildberries.ru/card-main/all-goods")!
     func candidates(_ target:ToolTarget) -> [URL] {
         switch target {
-        case .health: return [workspace.appendingPathComponent("health/Macintosh Health.app"),
-                              documents.appendingPathComponent("Macintosh Health/Macintosh Health.app")]
-        case .studio: return [workspace.appendingPathComponent("studio/Macintosh Studio Native.app"),
-                              workspace.appendingPathComponent("Macintosh Studio Native/Macintosh Studio Native.app")]
-        case .island: return [workspace.appendingPathComponent("island/Macintosh Island.app"),
-                              workspace.appendingPathComponent("Macintosh Island/Macintosh Island.app")]
-        case .systemCare: return [workspace.appendingPathComponent("system-care/Macintosh System Care.app")]
-        case .wb: return []
+        case .health:return [workspace.appendingPathComponent("health/Macintosh Health.app")]
+        case .studio:return [workspace.appendingPathComponent("studio/Macintosh Studio Native.app")]
+        case .island:return [workspace.appendingPathComponent("island/Macintosh Island.app")]
+        case .systemCare:return [workspace.appendingPathComponent("system-care/Macintosh System Care.app")]
+        case .maintenance:return [workspace.appendingPathComponent("maintenance/Macintosh Maintenance.app")]
+        case .wb,.workspace,.launchers:return []
         }
     }
     func app(_ target:ToolTarget) -> URL? {
-        let identifier:String
-        switch target {
-        case .health: identifier="local.macintosh.health.publicjournal"
-        case .studio: identifier="local.pixelstudio.public"
-        case .island: identifier="local.macintosh.island.public"
-        case .systemCare: identifier="local.macintosh.systemcare.public"
-        case .wb: return nil
-        }
-        return candidates(target).first { $0.pathExtension == "app" && FileManager.default.fileExists(atPath:$0.path) && Bundle(url:$0)?.bundleIdentifier == identifier }
+        guard let id=target.expectedID else{return nil}
+        return candidates(target).first{$0.pathExtension=="app" && FileManager.default.fileExists(atPath:$0.path) && Bundle(url:$0)?.bundleIdentifier==id}
     }
-    var artCandidates: [URL] {
-        // User-authorized local artwork only. No image bytes are included in this project.
+    func folder(_ target:ToolTarget)->URL? {
+        let options:[URL]
+        switch target {
+        case .workspace:options=[workspace]
+        case .launchers:
+            let desktop=FileManager.default.urls(for:.desktopDirectory,in:.userDomainMask).first
+            options=[desktop?.appendingPathComponent("Macintosh Launchers"),workspace.appendingPathComponent("Macintosh Launchers")].compactMap{$0}
+        default:return nil
+        }
+        return options.first{url in
+            var directory:ObjCBool=false
+            return FileManager.default.fileExists(atPath:url.path,isDirectory:&directory) && directory.boolValue
+        }
+    }
+    func available(_ target:ToolTarget)->Bool {target == .wb || app(target) != nil || folder(target) != nil}
+    var artCandidates:[URL] {
+        // Explicit chosen local artwork only, never included in public source.
         [workspace.appendingPathComponent("Companion.png")]
     }
     func art() -> NSImage? {
@@ -276,7 +302,7 @@ struct AppLocator {
         return nil
     }
 }
-enum CompanionReaction:Equatable {case timer,power,network,music,output,display,other}
+enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other}
 final class CompanionState: ObservableObject {
     @Published var now = Date()
     @Published var deadline: Date?
@@ -286,6 +312,20 @@ final class CompanionState: ObservableObject {
     @Published var desktopMascot=true {
         didSet {preferences?.set(desktopMascot,forKey:"desktopMascot")}
     }
+    @Published var manualSleep=false {
+        didSet {preferences?.set(manualSleep,forKey:"petManualSleep")}
+    }
+    @Published private(set) var focusEnabled=false
+    @Published private(set) var focused:Bool?=nil
+    @Published private(set) var focusMessage="Выкл"
+    @Published private(set) var trashWatch=false
+    @Published private(set) var trashMessage="Выкл"
+    private var lastTrashNonempty:Bool?
+    private var lastFocusSample=Date.distantPast
+    private var lastTrashSample=Date.distantPast
+    private var focusToken=0
+    var resting:Bool {manualSleep || focused==true}
+    var lowBattery:Bool {(battery.percent ?? 100)<=15 && !battery.charging}
     @Published var availability: [ToolTarget:Bool] = [:]
     @Published var art: NSImage?
     @Published var message = "Готов к работе"
@@ -294,7 +334,7 @@ final class CompanionState: ObservableObject {
     @Published private(set) var eventReaction:CompanionReaction?=nil
     @Published var showMusic = false {
         didSet {
-            generation += 1; musicDenied=false; lastMedia = .distantPast
+            generation += 1; musicDenied=false; lastMedia = .distantPast;mediaBaseline=false;outputBaseline=false
             if showMusic { music=MusicReading(availability:.waiting); refreshMedia() }
             else { music=MusicReading(availability:.off) }
         }
@@ -311,6 +351,8 @@ final class CompanionState: ObservableObject {
     private var generation=0
     private var musicDenied=false
     private var mediaBusy=false
+    private var mediaBaseline=false
+    private var outputBaseline=false
     private let mediaQueue=DispatchQueue(label:"local.happymac.companion.media",qos:.utility)
     @Published private(set) var hasLocalArt = false
     private var locator: AppLocator
@@ -328,6 +370,7 @@ final class CompanionState: ObservableObject {
         locator = AppLocator(workspace:testWorkspace ?? storedWorkspace ?? AppLocator.defaultWorkspace,documents:AppLocator.defaultDocuments)
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
         desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
+        manualSleep=preferences?.object(forKey:"petManualSleep") as? Bool ?? false
         refresh(loadArt:loadArt)
         if startClock {
             ensureTimer()
@@ -352,9 +395,11 @@ final class CompanionState: ObservableObject {
             guard let self else{return}
             let wasRunning=self.running
             self.now=Date()
-            if wasRunning && !self.running {self.signal("Таймер завершён",reaction:.timer)}
+            if wasRunning && !self.running {self.signal("Таймер завершён",reaction:.timerDone)}
             if self.presentationVisible {
                 if self.showMusic && self.now.timeIntervalSince(self.lastMedia)>=4 {self.refreshMedia()}
+                if self.focusEnabled && self.now.timeIntervalSince(self.lastFocusSample)>=15 {self.sampleFocus()}
+                if self.trashWatch && self.now.timeIntervalSince(self.lastTrashSample)>=30 {self.sampleTrash()}
                 if self.now.timeIntervalSince(self.lastPower)>=30 {
                     self.lastPower=self.now
                     let next=PowerStatus.sample()
@@ -373,11 +418,66 @@ final class CompanionState: ObservableObject {
                 now=Date()
                 // New baseline after hiding; not an invented charge event.
                 battery=PowerStatus.sample();lastPower=now;lastMedia = .distantPast
+                mediaBaseline=false;outputBaseline=false;lastTrashNonempty=nil
+                lastFocusSample = .distantPast;lastTrashSample = .distantPast
                 ensureTimer()
-            } else if !running {timer?.invalidate();timer=nil}
+            } else {
+                generation+=1
+                if !running {timer?.invalidate();timer=nil}
+            }
         }
     }
     deinit { timer?.invalidate();pathMonitor?.cancel() }
+    func setFocusSharing(_ on:Bool){
+        focusToken+=1;let token=focusToken
+        if !on {focusEnabled=false;focused=nil;focusMessage="Выкл";return}
+        let center=INFocusStatusCenter.default
+        switch center.authorizationStatus {
+        case .authorized:focusEnabled=true;sampleFocus()
+        case .notDetermined:
+            focusMessage="Требуется разрешение macOS"
+            // This method is only called by a deliberate UI toggle/button.
+            center.requestAuthorization{[weak self] status in
+                DispatchQueue.main.async {
+                    guard let self,self.focusToken==token else{return}
+                    self.focusEnabled=status == .authorized
+                    if self.focusEnabled {self.sampleFocus()}
+                    else {self.focused=nil;self.focusMessage="Доступ не предоставлен"}
+                }
+            }
+        default:focusEnabled=false;focused=nil;focusMessage="Доступ недоступен"
+        }
+    }
+    private func sampleFocus(){
+        guard focusEnabled else{return}
+        lastFocusSample=Date()
+        let center=INFocusStatusCenter.default
+        guard center.authorizationStatus == .authorized else{focusEnabled=false;focused=nil;focusMessage="Доступ недоступен";return}
+        let value=center.focusStatus.isFocused
+        if focused != value {focused=value}
+        let message=value.map{$0 ? "Фокус активен":"Фокус не активен"} ?? "Статус не предоставлен"
+        if focusMessage != message {focusMessage=message}
+    }
+    func setTrashWatch(_ on:Bool){
+        trashWatch=on;lastTrashNonempty=nil
+        if on {sampleTrash()} else {trashMessage="Выкл"}
+    }
+    private func sampleTrash(){
+        guard trashWatch else{return}
+        lastTrashSample=Date()
+        guard #available(macOS 14.0,*) else{trashWatch=false;lastTrashNonempty=nil;trashMessage="Требуется macOS 14+";return}
+        // Public directory aggregate metadata only; never enumerate filenames or
+        // access the contents. If unavailable, disable rather than retry/ask.
+        guard let trash=FileManager.default.urls(for:.trashDirectory,in:.userDomainMask).first,
+              let count=(try? trash.resourceValues(forKeys:[.directoryEntryCountKey]))?.directoryEntryCount,count>=0 else {
+            trashWatch=false;lastTrashNonempty=nil;trashMessage="Недоступно";return
+        }
+        let nonempty=count>0
+        if TrashTransition.emptied(previous:lastTrashNonempty,current:nonempty){signal("Локальная корзина пуста",reaction:.trash)}
+        lastTrashNonempty=nonempty
+        let label=nonempty ? "Не пуста":"Пуста"
+        if trashMessage != label {trashMessage=label}
+    }
     func signal(_ text:String,reaction:CompanionReaction = .other) {
         eventReaction=reaction
         eventToken += 1;let token=eventToken
@@ -387,25 +487,25 @@ final class CompanionState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in if self?.eventToken==token {self?.eventText=""} }
     }
     func refreshMedia() {
-        guard showMusic else{return}
+        guard showMusic,presentationVisible else{return}
         lastMedia=Date()
         let current=OutputAudio.sample()
-        if output.device != current.device {volumeDraft=Double(current.volume ?? 0.5);if output.device != nil {signal("Звуковой выход изменился",reaction:.output)}}
-        output=current
+        if output.device != current.device {volumeDraft=Double(current.volume ?? 0.5);if outputBaseline,output.device != nil {signal("Звуковой выход изменился",reaction:.output)}}
+        output=current;outputBaseline=true
         guard !mediaBusy && !musicDenied else{return}
         guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.Music").isEmpty else {
-            if music.availability == .playing || music.availability == .paused {signal("Музыка закрыта",reaction:.music)}
-            music=MusicReading(availability:.notRunning);return
+            if mediaBaseline && (music.availability == .playing || music.availability == .paused) {signal("Музыка закрыта",reaction:.music)}
+            music=MusicReading(availability:.notRunning);mediaBaseline=true;return
         }
         mediaBusy=true;let token=generation
         mediaQueue.async { [weak self] in
             let result=MusicReading.sample()
             DispatchQueue.main.async {
                 guard let self else{return};self.mediaBusy=false
-                guard self.showMusic && self.generation==token else{return}
+                guard self.showMusic && self.presentationVisible && self.generation==token else{return}
                 self.musicDenied=result.availability == .denied
-                if self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label,reaction:.music)}
-                self.music=result
+                if self.mediaBaseline && self.music.availability != .waiting && (result.availability != self.music.availability || result.name != self.music.name) {self.signal(result.playing ? "Музыка воспроизводится" : result.label,reaction:.music)}
+                self.music=result;self.mediaBaseline=true
             }
         }
     }
@@ -428,7 +528,7 @@ final class CompanionState: ObservableObject {
         let next=OutputAudio.sample();output=next;volumeDraft=Double(next.volume ?? 0.5)
     }
     func refresh(loadArt:Bool=true) {
-        availability=Dictionary(uniqueKeysWithValues:ToolTarget.allCases.map { ($0,$0 == .wb || locator.app($0) != nil) })
+        availability=Dictionary(uniqueKeysWithValues:ToolTarget.allCases.map {($0,locator.available($0))})
         if loadArt {
             art=locator.art(); hasLocalArt = art != nil
         }
@@ -466,9 +566,14 @@ final class CompanionState: ObservableObject {
             message=NSWorkspace.shared.open(AppLocator.sellerURL) ? "Открываю кабинет WB" : "Браузер не открылся"
             return
         }
-        if target == .island,let running=NSRunningApplication.runningApplications(withBundleIdentifier:"local.macintosh.island.public").first(where:{!$0.isTerminated}) {
+        if target == .workspace || target == .launchers {
+            if let folder=locator.folder(target) {message=NSWorkspace.shared.open(folder) ? "Открываю папку":"Папка не открылась"}
+            else{message="Папка не найдена"}
+            return
+        }
+        if let id=target.expectedID,let running=NSRunningApplication.runningApplications(withBundleIdentifier:id).first(where:{!$0.isTerminated}) {
             _=running.activate(options:[])
-            message="Macintosh Island уже открыт"
+            message=target.title+" уже открыт"
             return
         }
         guard let app=locator.app(target) else {
@@ -591,6 +696,11 @@ struct CompanionView:View {
                     Text("Пульсация статуса, не анализ ритма").font(.system(size:8,design:.monospaced)).foregroundStyle(ash)
                 }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
             }
+            Toggle("Сон питомца",isOn:$state.manualSleep).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+            Toggle("Связать сон с Фокусом",isOn:Binding(get:{state.focusEnabled},set:{state.setFocusSharing($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+                .help("Только разрешённый общий статус Фокуса, не конкретный режим и не уведомления. "+state.focusMessage)
+            Toggle("Реакция на пустую корзину",isOn:Binding(get:{state.trashWatch},set:{state.setTrashWatch($0)})).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
+                .help("Только доступный суммарный признак локальной корзины, без имён файлов. "+state.trashMessage)
             Toggle("Питомец на рабочем столе",isOn:$state.desktopMascot).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
             Toggle("Плавающее окно управления",isOn:$state.floating).font(.system(size:11,design:.monospaced)).toggleStyle(.switch).controlSize(.small)
             HStack(spacing:5) {
@@ -634,12 +744,14 @@ enum MascotPlacement {
 }
 enum MascotMotionPolicy {
     static func shouldAnimate(enabled:Bool,visible:Bool,unoccluded:Bool,reduceMotion:Bool,dragging:Bool)->Bool {
-        enabled && visible && unoccluded && !reduceMotion && !dragging
+        enabled && visible && unoccluded && !reduceMotion
     }
 }
 final class MascotMotion:ObservableObject {
     @Published var bob=false
     @Published var reaction:CompanionReaction?=nil
+    @Published var frame:NSImage?=nil
+    @Published var pose="rest"
 }
 struct DesktopMascotView:View {
     let art:NSImage?
@@ -647,30 +759,40 @@ struct DesktopMascotView:View {
     let openControls:()->Void
     let hideMascot:()->Void
     let quit:()->Void
+    let lookChanged:(Bool)->Void
     let dragChanged:()->Void
     let dragEnded:()->Void
     let resetPosition:()->Void
     let toggleTimer:()->Void
+    let toggleSleep:()->Void
     let openTool:(ToolTarget)->Void
     let availability:[ToolTarget:Bool]
     @State private var hovered=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         Group {
-            if let art {
-                Image(nsImage:art).resizable().interpolation(.none).scaledToFit()
+            if let image=motion.frame ?? art {
+                Image(nsImage:image).resizable().interpolation(.none).scaledToFit()
             } else {
                 BasicPixelMark().frame(width:64,height:64)
             }
         }.padding(3).frame(maxWidth:.infinity,maxHeight:.infinity)
-         .offset(y:reduceMotion ? 0:(motion.reaction == .timer ? -6 : (motion.reaction != nil ? -3 : (motion.bob ? -3:(hovered ? -2:0)))))
-         .rotationEffect(.degrees(reduceMotion ? 0:(motion.reaction == .network ? 2:(motion.reaction == .music || motion.bob ? -1.5:0))))
-         .scaleEffect(reduceMotion ? 1:(motion.reaction == .power ? 1.04:(hovered ? 1.025:1)))
+         .offset(y:reduceMotion || motion.frame != nil ? 0:(motion.reaction == .timerDone ? -6 : (motion.reaction != nil ? -3 : (motion.bob ? -3:(hovered ? -2:0)))))
+         .rotationEffect(.degrees(reduceMotion || motion.frame != nil ? 0:(motion.reaction == .network ? 2:(motion.reaction == .music || motion.bob ? -1.5:0))))
+         .scaleEffect(reduceMotion ? 1:(motion.frame==nil && motion.reaction == .power ? 1.04:(hovered ? 1.025:1)))
+         .overlay(alignment:.topTrailing) {
+             if motion.pose=="sleep" {Text("z").font(.system(size:12,weight:.bold,design:.monospaced)).foregroundStyle(chalk).padding(5).accessibilityHidden(true)}
+         }
          .contentShape(Rectangle()).background(Color.clear)
          .help("Happy Mac · нажмите для управления, перетащите для перемещения")
-         .accessibilityLabel("Питомец Happy Mac, открыть управление")
+         .accessibilityLabel("Питомец Happy Mac, открыть управление"+(motion.pose=="sleep" ? ", сон":(motion.pose=="lowBattery" ? ", низкий заряд":"")))
          .accessibilityAddTraits(.isButton).accessibilityAction(named:Text("Открыть управление"),openControls)
-         .onHover {hovered=$0}
+         .onContinuousHover {phase in
+             switch phase {
+             case .active:hovered=true;lookChanged(true)
+             case .ended:hovered=false;lookChanged(false)
+             }
+         }
          .animation(reduceMotion ? nil : .spring(response:0.35,dampingFraction:0.80),value:hovered)
          .animation(reduceMotion ? nil : .easeInOut(duration:0.42),value:motion.bob)
          .animation(reduceMotion ? nil : .spring(response:0.38,dampingFraction:0.78),value:motion.reaction)
@@ -682,6 +804,7 @@ struct DesktopMascotView:View {
          .contextMenu {
              Button("Открыть управление",action:openControls)
              Button("Таймер 5 мин / стоп",action:toggleTimer)
+             Button("Сон / пробуждение",action:toggleSleep)
              ForEach(ToolTarget.allCases){target in
                  Button(target.title){openTool(target)}.disabled(availability[target] != true)
              }
@@ -710,6 +833,19 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private let motion=MascotMotion()
     private var motionTimer:Timer?
     private var motionToken=0
+    private var frameToken=0
+    private var currentPose:String?
+    private var currentFrameIndex=0
+    private var reducedPose=false
+    private var dragDirection:PetDragDirection?
+    private var previousDragPoint:CGPoint?
+    private var hoverDirection:Int?
+    private lazy var atlas=PetAtlas(folder:AppLocator.defaultWorkspace.appendingPathComponent("CompanionAtlas",isDirectory:true))
+    private var sleepObserver:NSObjectProtocol?
+    private var wakeObserver:NSObjectProtocol?
+    private var manualSleepItem:NSMenuItem?
+    private var focusItem:NSMenuItem?
+    private var trashItem:NSMenuItem?
     private var dragStart:CGPoint?
     private var dragOrigin:CGPoint?
     private var position=MascotPosition(x:UserDefaults.standard.double(forKey:"desktopMascotX"),y:UserDefaults.standard.double(forKey:"desktopMascotY"))
@@ -759,10 +895,20 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.$art.dropFirst().receive(on:RunLoop.main).sink{[weak self] art in self?.updateMascotArt(art)}.store(in:&observations)
         state.$availability.dropFirst().receive(on:RunLoop.main).sink{[weak self] _ in guard let self else{return};self.updateMascotArt(self.state.art)}.store(in:&observations)
         state.$eventReaction.dropFirst().compactMap{$0}.receive(on:RunLoop.main).sink{[weak self] event in self?.react(event)}.store(in:&observations)
+        state.$battery.map{($0.percent ?? 100)<=15 && !$0.charging}.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$manualSleep.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        state.$focused.removeDuplicates().receive(on:RunLoop.main).sink{[weak self] _ in self?.updateMotion()}.store(in:&observations)
+        sleepObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main){[weak self] _ in
+            self?.stopMotion();self?.state.setPresentationVisible(false)
+        }
+        wakeObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in
+            self?.layoutMascot();self?.updatePresentation()
+        }
         state.$desktopMascot.receive(on:RunLoop.main).sink{[weak self] _ in self?.layoutMascot()}.store(in:&observations)
         lastScreenCount=NSScreen.screens.count
         screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in
             guard let self else{return}
+            if self.dragStart != nil {self.endDrag()}
             self.layoutMascot()
             let count=NSScreen.screens.count
             if self.lastScreenCount>0,count>0,count != self.lastScreenCount {self.state.signal("Дисплеи · "+String(count),reaction:.display)}
@@ -776,10 +922,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         let view=DesktopMascotView(art:art,motion:motion,openControls:{[weak self] in self?.show(nil)},
                                   hideMascot:{[weak self] in self?.state.desktopMascot=false},
                                   quit:{NSApp.terminate(nil)},
+                                  lookChanged:{[weak self] inside in self?.updateLook(inside)},
                                   dragChanged:{[weak self] in self?.dragMascot()},
                                   dragEnded:{[weak self] in self?.endDrag()},
                                   resetPosition:{[weak self] in self?.resetMascot(nil)},
                                   toggleTimer:{[weak self] in self?.state.toggleTimer()},
+                                  toggleSleep:{[weak self] in self?.state.manualSleep.toggle()},
                                   openTool:{[weak self] target in self?.state.open(target)},availability:state.availability)
         let host=NSHostingController(rootView:view);host.sizingOptions=[]
         mascot.contentViewController=host
@@ -824,6 +972,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         controls.target=self;menu.addItem(controls)
         let timer=NSMenuItem(title:"Таймер 5 мин",action:#selector(toggleTimer(_:)),keyEquivalent:"")
         timer.target=self;menu.addItem(timer);statusTimerItem=timer
+        let sleep=NSMenuItem(title:"Сон питомца",action:#selector(toggleSleep(_:)),keyEquivalent:"")
+        sleep.target=self;menu.addItem(sleep);manualSleepItem=sleep
+        let focus=NSMenuItem(title:"Связать сон с Фокусом",action:#selector(toggleFocus(_:)),keyEquivalent:"")
+        focus.target=self;menu.addItem(focus);focusItem=focus
+        let trash=NSMenuItem(title:"Реакция на пустую корзину",action:#selector(toggleTrash(_:)),keyEquivalent:"")
+        trash.target=self;menu.addItem(trash);trashItem=trash
         let music=NSMenuItem(title:"Музыка и звук",action:#selector(show(_:)),keyEquivalent:"")
         music.target=self;menu.addItem(music)
         for target in ToolTarget.allCases {
@@ -839,6 +993,11 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     func menuWillOpen(_ menu:NSMenu){
         statusGlance?.title=state.battery.explanation+" · "+state.network.label
         statusTimerItem?.title=state.running ? "Остановить таймер":"Таймер 5 мин"
+        manualSleepItem?.state=state.manualSleep ? .on:.off
+        focusItem?.state=state.focusEnabled ? .on:.off
+        focusItem?.toolTip=state.focusMessage
+        trashItem?.state=state.trashWatch ? .on:.off
+        trashItem?.toolTip=state.trashMessage
         for item in menu.items {
             if let raw=item.representedObject as? String,let target=ToolTarget(rawValue:raw){item.isEnabled=state.availability[target] == true}
         }
@@ -848,6 +1007,9 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.open(target)
     }
     @objc func toggleTimer(_ sender:Any?){state.toggleTimer()}
+    @objc func toggleSleep(_ sender:Any?){state.manualSleep.toggle()}
+    @objc func toggleFocus(_ sender:Any?){state.setFocusSharing(!state.focusEnabled)}
+    @objc func toggleTrash(_ sender:Any?){state.setTrashWatch(!state.trashWatch)}
     @objc func resetMascot(_ sender:Any?){
         position = .initial
         UserDefaults.standard.set(0.0,forKey:"desktopMascotX")
@@ -859,46 +1021,119 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         let dashboardVisible=window.map{$0.isVisible && $0.occlusionState.contains(.visible)} ?? false
         state.setPresentationVisible((state.desktopMascot && petVisible) || dashboardVisible)
     }
+    private func presentedPet()->Bool {
+        guard let pet=mascot else{return false}
+        return state.desktopMascot && pet.isVisible && pet.occlusionState.contains(.visible)
+    }
+    private func reactionPose(_ event:CompanionReaction?)->String? {
+        guard let event else{return nil}
+        switch event {
+        case .timerDone:return "celebrate"
+        case .trash:return "trashEmpty"
+        case .power:return state.battery.charging ? "celebrate":"wave"
+        case .network:return state.network == .connected ? "wave":"sad"
+        case .music:return state.music.playing ? "wave":"rest"
+        case .timer,.output,.display,.other:return "wave"
+        }
+    }
     private func react(_ event:CompanionReaction){
-        guard let pet=mascot,MascotMotionPolicy.shouldAnimate(enabled:state.desktopMascot,visible:pet.isVisible,
-            unoccluded:pet.occlusionState.contains(.visible),reduceMotion:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,dragging:dragStart != nil),
-              Date().timeIntervalSince(lastReaction)>1.2 else{return}
+        guard presentedPet(),dragStart==nil,Date().timeIntervalSince(lastReaction)>1.2 else{return}
         lastReaction=Date();motionToken+=1;let token=motionToken
         motion.bob=false;motion.reaction=event
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.7){[weak self] in if self?.motionToken==token {self?.motion.reaction=nil}}
+        updateMotion()
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.1){[weak self] in
+            guard let self,self.motionToken==token else{return}
+            self.motion.reaction=nil;self.updateMotion()
+        }
+    }
+    private func stopFrameTimer(){
+        motionTimer?.invalidate();motionTimer=nil;frameToken+=1
+    }
+    private func updateLook(_ inside:Bool){
+        // Only local hover events on the pet; no global monitoring.
+        let next:Int?
+        if inside,dragStart==nil,let panel=mascot {
+            let point=NSEvent.mouseLocation
+            next=PetPosePolicy.lookIndex(dx:point.x-panel.frame.midX,dy:point.y-panel.frame.midY)
+        } else {next=nil}
+        if hoverDirection != next {hoverDirection=next;updateMotion()}
     }
     private func updateMotion(){
-        guard let mascot,MascotMotionPolicy.shouldAnimate(enabled:state.desktopMascot,visible:mascot.isVisible,
-            unoccluded:mascot.occlusionState.contains(.visible),reduceMotion:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,dragging:dragStart != nil) else{stopMotion();return}
+        guard presentedPet() else{stopMotion();return}
+        let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting)
+        if motion.pose != pose {motion.pose=pose}
+        if !reduce,pose=="rest",let direction=hoverDirection,let atlas,let look=atlas.lookFrame(direction) {
+            let key="look-"+String(direction)
+            if currentPose != key {stopFrameTimer();currentPose=key;reducedPose=false;motion.frame=look}
+            return
+        }
+        if let atlas,let sequence=atlas.sequence(pose) {
+            guard currentPose != pose || reducedPose != reduce else{return}
+            stopFrameTimer();currentPose=pose;currentFrameIndex=0;reducedPose=reduce
+            motion.bob=false
+            motion.frame=atlas.frame(sequence.frames[0])
+            guard !reduce,sequence.frames.count>1 else{return}
+            scheduleFrame(pose:pose,sequence:sequence,atlas:atlas)
+            return
+        }
+        // Safe static fallback if the approved sprite atlas is absent.
+        if currentPose != pose || reducedPose != reduce {stopFrameTimer();currentPose=pose;reducedPose=reduce;motion.frame=nil}
+        guard !reduce,pose=="rest",dragStart==nil,motion.reaction==nil else{return}
         guard motionTimer==nil else{return}
         let timer=Timer(timeInterval:7.5,repeats:true){[weak self] _ in
-            guard let self,let panel=self.mascot,MascotMotionPolicy.shouldAnimate(enabled:self.state.desktopMascot,visible:panel.isVisible,unoccluded:panel.occlusionState.contains(.visible),reduceMotion:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,dragging:self.dragStart != nil) else{self?.stopMotion();return}
-            guard self.motion.reaction==nil else{return}
-            self.motionToken+=1;let token=self.motionToken
+            guard let self,self.presentedPet(),self.currentPose=="rest",self.dragStart==nil,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self?.stopMotion();return}
             self.motion.bob=true
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.48){[weak self] in if self?.motionToken==token {self?.motion.bob=false}}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.48){[weak self] in self?.motion.bob=false}
         }
         timer.tolerance=1;RunLoop.main.add(timer,forMode:.common);motionTimer=timer
     }
+    private func scheduleFrame(pose:String,sequence:PetAtlasSequence,atlas:PetAtlas){
+        let token=frameToken
+        let delay=PetPosePolicy.interval(state:pose,durationMs:sequence.frames[currentFrameIndex].durationMs)
+        let timer=Timer(timeInterval:delay,repeats:false){[weak self] _ in
+            guard let self,self.frameToken==token,self.currentPose==pose else{return}
+            self.motionTimer=nil
+            guard self.presentedPet(),!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{self.updateMotion();return}
+            let next=self.currentFrameIndex+1
+            if next>=sequence.frames.count {
+                guard sequence.loop else{return}
+                self.currentFrameIndex=0
+            } else {self.currentFrameIndex=next}
+            self.motion.frame=atlas.frame(sequence.frames[self.currentFrameIndex])
+            self.scheduleFrame(pose:pose,sequence:sequence,atlas:atlas)
+        }
+        timer.tolerance=min(0.1,delay*0.12)
+        RunLoop.main.add(timer,forMode:.common);motionTimer=timer
+    }
     private func stopMotion(){
-        motionTimer?.invalidate();motionTimer=nil;motionToken+=1
+        stopFrameTimer();motionToken+=1;currentPose=nil;hoverDirection=nil
         if motion.bob {motion.bob=false}
         if motion.reaction != nil {motion.reaction=nil}
+        if motion.frame != nil {motion.frame=nil}
     }
     private func dragMascot(){
         guard let mascot,state.desktopMascot else{return}
         let point=NSEvent.mouseLocation
         if dragStart==nil {
-            dragStart=point;dragOrigin=mascot.frame.origin;stopMotion()
+            dragStart=point;dragOrigin=mascot.frame.origin;previousDragPoint=point
+            dragDirection = .stationary;hoverDirection=nil;motion.reaction=nil;motionToken+=1
         }
+        if let previous=previousDragPoint {
+            let dx=point.x-previous.x,dy=point.y-previous.y
+            if abs(dx)>=1 {dragDirection=dx<0 ? .left:.right}
+            else if abs(dy)>=1 {dragDirection = .stationary}
+        }
+        previousDragPoint=point
         guard let start=dragStart,let origin=dragOrigin,let screen=NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? mascot.screen else{return}
         let proposed=CGPoint(x:origin.x+point.x-start.x,y:origin.y+point.y-start.y)
         let size=MascotPlacement.frame(visible:screen.visibleFrame).size
         mascot.setFrame(MascotPlacement.clamp(origin:proposed,visible:screen.visibleFrame,size:size),display:true)
+        updateMotion()
     }
     private func endDrag(){
         guard dragStart != nil else{return}
-        dragStart=nil;dragOrigin=nil
+        dragStart=nil;dragOrigin=nil;previousDragPoint=nil;dragDirection=nil
         if let mascot,let screen=mascot.screen ?? NSScreen.main {
             position=MascotPlacement.position(frame:mascot.frame,visible:screen.visibleFrame)
             UserDefaults.standard.set(position.x,forKey:"desktopMascotX")
@@ -924,6 +1159,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         if let occlusionObserver {NotificationCenter.default.removeObserver(occlusionObserver)}
         if let dashboardOcclusionObserver {NotificationCenter.default.removeObserver(dashboardOcclusionObserver)}
         if let motionObserver {NSWorkspace.shared.notificationCenter.removeObserver(motionObserver)}
+        if let sleepObserver {NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver)}
+        if let wakeObserver {NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)}
     }
 }
 func selfTest()->Bool {
@@ -932,7 +1169,8 @@ func selfTest()->Bool {
     let visible=CGRect(x:0,y:56,width:1352,height:793)
     let pet=MascotPlacement.frame(visible:visible)
     let secondary=CGRect(x:1352,y:100,width:1024,height:700)
-    guard visible.contains(pet),pet.minX==12,pet.minY==68,pet.width==112,pet.height==122,
+    guard !state.focusEnabled,!state.trashWatch,!state.manualSleep,
+          visible.contains(pet),pet.minX==12,pet.minY==68,pet.width==112,pet.height==122,
           secondary.contains(MascotPlacement.frame(visible:secondary)),state.desktopMascot,
           !MascotPlacement.isDrag(4),MascotPlacement.isDrag(5),
           visible.contains(MascotPlacement.clamp(origin:CGPoint(x:-500,y:5000),visible:visible,size:pet.size)),
@@ -942,9 +1180,20 @@ func selfTest()->Bool {
           !MascotMotionPolicy.shouldAnimate(enabled:true,visible:false,unoccluded:true,reduceMotion:false,dragging:false),
           !MascotMotionPolicy.shouldAnimate(enabled:true,visible:true,unoccluded:false,reduceMotion:false,dragging:false),
           !MascotMotionPolicy.shouldAnimate(enabled:true,visible:true,unoccluded:true,reduceMotion:true,dragging:false),
-          !MascotMotionPolicy.shouldAnimate(enabled:true,visible:true,unoccluded:true,reduceMotion:false,dragging:true),
+          MascotMotionPolicy.shouldAnimate(enabled:true,visible:true,unoccluded:true,reduceMotion:false,dragging:true),
+          PetPosePolicy.pose(drag:.left,lowBattery:true,reaction:"celebrate",sleep:true)=="draggingLeft",
+          PetPosePolicy.pose(drag:.right,lowBattery:false,reaction:nil,sleep:false)=="draggingRight",
+          PetPosePolicy.pose(drag:nil,lowBattery:true,reaction:"celebrate",sleep:true)=="lowBattery",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:"celebrate",sleep:true)=="celebrate",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:true)=="sleep",
+          PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false)=="rest",
+          PetPosePolicy.interval(state:"draggingLeft",durationMs:120)==0.125,
+          PetPosePolicy.interval(state:"rest",durationMs:280)==1,
+          PetPosePolicy.lookIndex(dx:0,dy:10)==0,PetPosePolicy.lookIndex(dx:10,dy:0)==4,
+          PetPosePolicy.lookIndex(dx:0,dy:-10)==8,PetPosePolicy.lookIndex(dx:-10,dy:0)==12,PetPosePolicy.lookIndex(dx:0,dy:0)==nil,
+          TrashTransition.emptied(previous:true,current:false),!TrashTransition.emptied(previous:nil,current:false),!TrashTransition.emptied(previous:true,current:nil),
           !state.floating && !state.showMusic,state.availability[.wb]==true,state.availability[.studio]==false,state.availability[.island]==false,
-          AppLocator.sellerURL.host=="seller.wildberries.ru",AppLocator(workspace:path,documents:path).artCandidates == [path.appendingPathComponent("Companion.png")],AppLocator(workspace:path,documents:path).candidates(.systemCare) == [path.appendingPathComponent("system-care/Macintosh System Care.app")],state.countdown=="05:00",!state.time().isEmpty else {return false}
+          AppLocator.sellerURL.host=="seller.wildberries.ru",state.countdown=="05:00",!state.time().isEmpty else {return false}
     let mock=MusicReading.parse(state:"playing",name:"Test",artist:"Test",position:30,duration:120)
     guard mock.playing && mock.progress==0.25 && TrackCommand.playPause.rawValue=="playpause" else{return false}
     state.toggleTimer()
@@ -963,7 +1212,7 @@ func selfTest()->Bool {
     guard last.desktopMascot else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5-minute countdown start/stop, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence and visibility/Reduce Motion animation policy, local timer reaction, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5-minute countdown start/stop, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}

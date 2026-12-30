@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic stdlib-only Xcode project generator (no dependency install)."""
 from pathlib import Path
-import json, plistlib, hashlib, xml.etree.ElementTree as ET
+import json, plistlib, hashlib, xml.etree.ElementTree as ET, sys
 P=Path(__file__).resolve().parent
 X=P/"Macintosh Mobile Companion.xcodeproj"
 X.mkdir(exist_ok=True)
@@ -18,7 +18,7 @@ def config(name, settings):
     v=[obj(name+c,"XCBuildConfiguration",buildSettings={**settings,"SWIFT_OPTIMIZATION_LEVEL":"-Onone" if c=="Debug" else "-O"},name=c) for c in ["Debug","Release"]]
     return obj(name+"configs","XCConfigurationList",buildConfigurations=v,defaultConfigurationIsVisible=0,defaultConfigurationName="Release")
 def info(folder, ext=False, watch=False):
-    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.4","CFBundleVersion":"1"}
+    base={"CFBundleDevelopmentRegion":"$(DEVELOPMENT_LANGUAGE)","CFBundleDisplayName":"Macintosh Timer","CFBundleExecutable":"$(EXECUTABLE_NAME)","CFBundleIdentifier":"$(PRODUCT_BUNDLE_IDENTIFIER)","CFBundleInfoDictionaryVersion":"6.0","CFBundleName":"$(PRODUCT_NAME)","CFBundlePackageType":"$(PRODUCT_BUNDLE_PACKAGE_TYPE)","CFBundleShortVersionString":"0.5","CFBundleVersion":"1"}
     if ext: base["NSExtension"]={"NSExtensionPointIdentifier":"com.apple.widgetkit-extension"}
     else:
         base["CFBundleURLTypes"]=[{"CFBundleURLSchemes":["macintoshwatch" if watch else "macintoshcompanion"]}]
@@ -26,9 +26,9 @@ def info(folder, ext=False, watch=False):
         else: base.update(NSSupportsLiveActivities=True, UILaunchScreen={})
     with open(P/folder/"Info.plist","wb") as f: plistlib.dump(base,f)
 targetdefs=[
-    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/LiveAttributes.swift"]),
+    ("Macintosh Phone","Phone","app","ios",["Phone/PhoneApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/MobilePetView.swift","Shared/LiveAttributes.swift"]),
     ("Macintosh Phone Widgets","PhoneWidgets","appex","ios",["PhoneWidgets/PhoneWidgets.swift","Shared/LiveAttributes.swift"]),
-    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift"]),
+    ("Macintosh Watch","Watch","app","watch",["Watch/WatchApp.swift","Shared/TimerState.swift","Shared/TimerView.swift","Shared/DeviceStatus.swift","Shared/PetPose.swift","Shared/MobilePetView.swift"]),
     ("Macintosh Watch Widgets","WatchWidgets","appex","watch",["WatchWidgets/WatchWidgets.swift"])
 ]
 files={}
@@ -36,11 +36,17 @@ for name,folder,suffix,platform,sources in targetdefs:
     info(folder, suffix!="app",platform=="watch")
     for f in sources+[folder+"/Info.plist"]:
         if f not in files: files[f]=obj("file:"+f,"PBXFileReference",lastKnownFileType="sourcecode.swift" if f.endswith(".swift") else "text.plist.xml",path=f,sourceTree="<group>")
+asset=None
+if "--local-mascot" in sys.argv:
+    if not all((P/"PrivateMascotAssets"/f).is_file() for f in ("atlas.png","manifest.json")):
+        raise SystemExit("Local optional mascot assets missing")
+    asset=obj("localMascotFolder","PBXFileReference",lastKnownFileType="folder",path="PrivateMascotAssets",sourceTree="<group>")
+
 products={}
 for name,folder,suffix,platform,sources in targetdefs:
     products[name]=obj("product:"+name,"PBXFileReference",explicitFileType="wrapper.application" if suffix=="app" else "wrapper.app-extension",includeInIndex=0,path=name+"."+suffix,sourceTree="BUILT_PRODUCTS_DIR")
 productgroup=obj("products","PBXGroup",children=list(products.values()),name="Products",sourceTree="<group>")
-rootgroup=obj("rootgroup","PBXGroup",children=list(files.values())+[productgroup],sourceTree="<group>")
+rootgroup=obj("rootgroup","PBXGroup",children=list(files.values())+([asset] if asset else [])+[productgroup],sourceTree="<group>")
 project=ident("project")
 targids=[]
 for name,folder,suffix,platform,sources in targetdefs:
@@ -53,7 +59,8 @@ for name,folder,suffix,platform,sources in targetdefs:
     builds=[obj("build:"+name+":"+s,"PBXBuildFile",fileRef=files[s]) for s in sources]
     phases.append(obj("sources:"+name,"PBXSourcesBuildPhase",buildActionMask=2147483647,files=builds,runOnlyForDeploymentPostprocessing=0))
     phases.append(obj("frameworks:"+name,"PBXFrameworksBuildPhase",buildActionMask=2147483647,files=[],runOnlyForDeploymentPostprocessing=0))
-    phases.append(obj("resources:"+name,"PBXResourcesBuildPhase",buildActionMask=2147483647,files=[],runOnlyForDeploymentPostprocessing=0))
+    resource_files=[obj("asset:"+name,"PBXBuildFile",fileRef=asset)] if isapp and asset else []
+    phases.append(obj("resources:"+name,"PBXResourcesBuildPhase",buildActionMask=2147483647,files=resource_files,runOnlyForDeploymentPostprocessing=0))
     deps=[]
     if isapp:
         other=name+" Widgets"

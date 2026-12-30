@@ -110,7 +110,7 @@ import WatchKit
 }
 
 struct DeviceStatusStrip: View {
-    @StateObject private var model = DeviceStatusModel()
+    @ObservedObject var model:DeviceStatusModel
     @Environment(\.scenePhase) private var phase
     var body: some View {
         HStack(spacing: 8) {

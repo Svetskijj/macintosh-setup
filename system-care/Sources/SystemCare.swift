@@ -7,6 +7,7 @@ import AppKit
 import Darwin
 import IOKit.ps
 import UniformTypeIdentifiers
+import CryptoKit
 #elseif os(iOS)
 import UIKit
 #elseif os(watchOS)
@@ -215,6 +216,169 @@ func leftoverPreview(base:URL,limit:Int=300,timeout:Double=2.5,resolver:(String)
     return report
 }
 
+// Cleanup is deliberately restricted to the compiler's regenerable BuildCache folders
+// created inside our own projects. Never use general cachePreview results as cleanup targets.
+enum OwnBuildCache: String, CaseIterable, Identifiable {
+    case health="Health", care="System Care", studio="Studio"
+    var id:String{rawValue}
+    static func setupRoot(home:URL)->URL {
+        let folder=Bundle.main.bundleURL.deletingLastPathComponent()
+        if folder.lastPathComponent=="system-care" {return folder.deletingLastPathComponent()}
+        return home.appendingPathComponent("Documents/Macintosh Setup",isDirectory:true)
+    }
+    func parent(home:URL)->URL {
+        let root=Self.setupRoot(home:home)
+        switch self{
+        case .health:return root.appendingPathComponent("health",isDirectory:true)
+        case .care:return root.appendingPathComponent("system-care",isDirectory:true)
+        case .studio:return root.appendingPathComponent("studio",isDirectory:true)
+        }
+    }
+    func verifiedParent(home:URL)throws->URL {
+        let project=parent(home:home).standardizedFileURL
+        guard project.path.hasPrefix(home.standardizedFileURL.path+"/") else{throw CleanupError.unsafe}
+        _=try verifiedOwnedDirectory(project)
+        let plist=project.appendingPathComponent("Info.plist")
+        let stat=try metadata(plist)
+        guard plist.resolvingSymlinksInPath().path==plist.path,kind(stat)==mode_t(S_IFREG),
+              stat.st_uid==getuid(),stat.st_nlink==1,stat.st_size>0,stat.st_size<=131_072,
+              let data=try? Data(contentsOf:plist),
+              let obj=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
+              let actual=obj["CFBundleIdentifier"] as? String else{throw CleanupError.unsafe}
+        let expected:String
+        switch self {
+        case .health:expected="local.macintosh.health.publicjournal"
+        case .care:expected="local.macintosh.systemcare.public"
+        case .studio:expected="local.pixelstudio.public"
+        }
+        guard actual==expected else{throw CleanupError.unsafe}
+        return project
+    }
+}
+enum CleanupError:LocalizedError {
+    case unsafe, incomplete, changed, busy
+    var errorDescription:String? {
+        switch self {
+        case .unsafe:return "Папка не проверена как наш кеш сборки. Ничего не перемещено."
+        case .incomplete:return "Проверка неполная или есть неизвестные файлы. Очистка недоступна."
+        case .changed:return "Кеш изменился после предпросмотра. Повторите проверку."
+        case .busy:return "Закройте Xcode и завершите сборки перед очисткой."
+        }
+    }
+}
+struct BuildCachePlan:Equatable{
+    let bytes:Int64
+    let files:Int
+    let entries:Int
+    let fingerprint:String
+    let device:Int64
+    let inode:UInt64
+    let rootModifiedSeconds:Int64
+    let rootModifiedNanos:Int64
+    let rootChangedSeconds:Int64
+    let rootChangedNanos:Int64
+}
+func metadata(_ url:URL)throws->stat {
+    var st=stat()
+    let result=url.withUnsafeFileSystemRepresentation{p in p.map{lstat($0,&st)} ?? -1}
+    guard result==0 else{throw CleanupError.unsafe}
+    return st
+}
+func kind(_ st:stat)->mode_t {st.st_mode & mode_t(S_IFMT)}
+func verifiedOwnedDirectory(_ url:URL,device:dev_t?=nil)throws->stat {
+    let u=url.standardizedFileURL
+    guard u.resolvingSymlinksInPath().path==u.path else{throw CleanupError.unsafe}
+    let st=try metadata(u)
+    guard kind(st)==mode_t(S_IFDIR),st.st_uid==getuid(),device.map({$0==st.st_dev}) ?? true else{throw CleanupError.unsafe}
+    return st
+}
+func safeCompilerEntryName(_ name:String,isDirectory:Bool)->Bool {
+    // Strict compiler artefact allowlist; hidden/unknown/lock/temp and document names fail closed.
+    guard name.utf8.count<=200,!name.hasPrefix("."),name.range(of:"^[A-Za-z0-9_][A-Za-z0-9_.-]*$",options:.regularExpression) != nil else{return false}
+    if isDirectory {
+        // Clang/Swift module cache uses hashed directories, not browser/auth/session/profile folders.
+        return name.range(of:"^[A-Za-z0-9_-]+$",options:.regularExpression) != nil &&
+          name.range(of:"browser|cookie|login|auth|profile|credential|keychain|session|secret|security",options:[.regularExpression,.caseInsensitive]) == nil
+          || name=="ModuleCache.noindex"
+    }
+    let ext=(name as NSString).pathExtension.lowercased()
+    if name=="modules.timestamp" || name=="Session.modulevalidation"{return true}
+    return ["pcm","swiftmodule","swiftdoc","swiftsourceinfo","swiftdeps","swiftinterface","pch","dia","d","modulemap","modulevalidation"].contains(ext)
+}
+func ownBuildCachePreview(project:URL,home:URL,limit:Int=15_000,timeout:Double=4)throws->BuildCachePlan{
+    let p=project.standardizedFileURL,h=home.standardizedFileURL
+    guard p.path.hasPrefix(h.path+"/"),p.path != h.path else{throw CleanupError.unsafe}
+    let homeStat=try verifiedOwnedDirectory(h)
+    var ancestor=h
+    for component in p.path.dropFirst(h.path.count+1).split(separator:"/"){
+        ancestor=ancestor.appendingPathComponent(String(component),isDirectory:true)
+        _=try verifiedOwnedDirectory(ancestor,device:homeStat.st_dev)
+    }
+    let projectStat=try verifiedOwnedDirectory(p,device:homeStat.st_dev)
+    let root=p.appendingPathComponent("BuildCache",isDirectory:true).standardizedFileURL
+    let rootStat=try verifiedOwnedDirectory(root,device:projectStat.st_dev)
+    var errorOccurred=false
+    guard let items=FileManager.default.enumerator(at:root,includingPropertiesForKeys:[],options:[],errorHandler:{_,_ in errorOccurred=true;return false}) else{throw CleanupError.unsafe}
+    let started=Date()
+    var entries=0,files=0,bytes:Int64=0
+    var tokens:[String]=[]
+    while let u=items.nextObject() as? URL {
+        entries+=1
+        guard entries<=limit,Date().timeIntervalSince(started)<=timeout,!errorOccurred else{throw CleanupError.incomplete}
+        let z=u.standardizedFileURL
+        guard z.path.hasPrefix(root.path+"/"),z.resolvingSymlinksInPath().path==z.path else{items.skipDescendants();throw CleanupError.unsafe}
+        let st=try metadata(z),type=kind(st)
+        guard st.st_uid==getuid(),st.st_dev==rootStat.st_dev,
+              type==mode_t(S_IFDIR) || type==mode_t(S_IFREG),
+              safeCompilerEntryName(z.lastPathComponent,isDirectory:type==mode_t(S_IFDIR)) else{items.skipDescendants();throw CleanupError.incomplete}
+        if type==mode_t(S_IFREG){
+            guard st.st_nlink==1,st.st_blocks>=0,st.st_blocks<=Int64.max/512 else{throw CleanupError.unsafe}
+            let allocated=Int64(st.st_blocks)*512
+            guard bytes<=Int64.max-allocated else{throw CleanupError.incomplete}
+            bytes+=allocated;files+=1
+        }
+        let rel=z.path.dropFirst(root.path.count+1)
+        // Fingerprint metadata in memory only. No file contents, names or paths are output.
+        tokens.append("\(rel)\u{0}\(st.st_ino)\u{0}\(st.st_size)\u{0}\(st.st_mtimespec.tv_sec)\u{0}\(st.st_mtimespec.tv_nsec)\u{0}\(st.st_ctimespec.tv_sec)\u{0}\(st.st_ctimespec.tv_nsec)")
+    }
+    guard !errorOccurred,let final=try? metadata(root),final.st_ino==rootStat.st_ino,final.st_dev==rootStat.st_dev,
+      final.st_mtimespec.tv_sec==rootStat.st_mtimespec.tv_sec,final.st_mtimespec.tv_nsec==rootStat.st_mtimespec.tv_nsec else{throw CleanupError.changed}
+    var sha=SHA256()
+    sha.update(data:Data("\(rootStat.st_ino)|\(rootStat.st_mtimespec.tv_sec)|\(rootStat.st_mtimespec.tv_nsec)".utf8))
+    for t in tokens.sorted(){sha.update(data:Data(t.utf8));sha.update(data:Data([0x0A]))}
+    let fp=sha.finalize().map{String(format:"%02x",$0)}.joined()
+    return BuildCachePlan(bytes:bytes,files:files,entries:entries,fingerprint:fp,device:Int64(rootStat.st_dev),inode:UInt64(rootStat.st_ino),rootModifiedSeconds:Int64(rootStat.st_mtimespec.tv_sec),rootModifiedNanos:Int64(rootStat.st_mtimespec.tv_nsec),rootChangedSeconds:Int64(rootStat.st_ctimespec.tv_sec),rootChangedNanos:Int64(rootStat.st_ctimespec.tv_nsec))
+}
+func revalidateOwnBuildCache(project:URL,home:URL,plan:BuildCachePlan)throws->URL{
+    guard try ownBuildCachePreview(project:project,home:home)==plan else{throw CleanupError.changed}
+    let root=project.appendingPathComponent("BuildCache",isDirectory:true).standardizedFileURL
+    let st=try verifiedOwnedDirectory(root)
+    guard Int64(st.st_dev)==plan.device,UInt64(st.st_ino)==plan.inode,Int64(st.st_mtimespec.tv_sec)==plan.rootModifiedSeconds,Int64(st.st_mtimespec.tv_nsec)==plan.rootModifiedNanos,Int64(st.st_ctimespec.tv_sec)==plan.rootChangedSeconds,Int64(st.st_ctimespec.tv_nsec)==plan.rootChangedNanos else{throw CleanupError.changed}
+    return root
+}
+func trashOwnBuildCache(target:OwnBuildCache,confirmed:BuildCachePlan)throws->URL? {
+    // No action unless a user has chosen one of our three hard-coded compiler caches and confirmed.
+    // Avoid even a known safe move during a visible Xcode session. Users must finish CLI builds too.
+    guard NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dt.Xcode").isEmpty else{throw CleanupError.busy}
+    let home=FileManager.default.homeDirectoryForCurrentUser
+    let root=try revalidateOwnBuildCache(project:try target.verifiedParent(home:home),home:home,plan:confirmed)
+    var trashURL:NSURL?
+    try FileManager.default.trashItem(at:root,resultingItemURL:&trashURL)
+    return trashURL as URL?
+}
+enum KnownWorkspace:String,CaseIterable,Identifiable{
+    case setup="Macintosh Setup",launchers="Macintosh Launchers"
+    var id:String{rawValue}
+    func url(home:URL)->URL{
+        self == .setup ? OwnBuildCache.setupRoot(home:home) : home.appendingPathComponent("Desktop/Macintosh Launchers",isDirectory:true)
+    }
+}
+func openWorkspace(_ workspace:KnownWorkspace){
+    let u=workspace.url(home:FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL
+    guard (try? verifiedOwnedDirectory(u)) != nil else{return}
+    NSWorkspace.shared.open(u)
+}
+
 #endif
 
 private let ink=Color(white:0.06),paper=Color(white:0.91),canvas=Color(white:0.68)
@@ -300,6 +464,14 @@ struct Dashboard:View {
     @State private var showCache=false
     @State private var showLeftovers=false
     @State private var showTools=false
+    @State private var showCleanup=false
+    @State private var showWorkspace=false
+    @State private var target:OwnBuildCache = .care
+    @State private var cleanupPlan:BuildCachePlan?
+    @State private var cleanupText="Выберите наш кеш сборки."
+    @State private var cleanupBusy=false
+    @State private var confirmTrash=false
+    @State private var recoveryURL:URL?
     #endif
     var body:some View{
         let s=monitor.snapshot
@@ -351,20 +523,42 @@ struct Dashboard:View {
                     }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showLeftovers)
                 }
-                Panel(title:"04 / ИНСТРУМЕНТЫ"){
+                Panel(title:"04 / КОРЗИНА"){
+                    DisclosureGroup("Наш кеш сборки",isExpanded:$showCleanup){
+                        VStack(alignment:.leading,spacing:8){
+                            Picker("Проект",selection:$target){ForEach(OwnBuildCache.allCases){item in Text(item.rawValue).tag(item)}}.disabled(cleanupBusy)
+                            Text(cleanupText).font(.system(size:12,design:.monospaced))
+                            Button(cleanupBusy ? "Проверка…":"Предпросмотр"){prepareCleanup()}.buttonStyle(CareButtonStyle()).disabled(cleanupBusy)
+                            Button("В Корзину…",role:.destructive){confirmTrash=true}.buttonStyle(CareButtonStyle()).disabled(cleanupPlan == nil || cleanupBusy)
+                            if let recoveryURL{Button("Показать в Корзине"){NSWorkspace.shared.activateFileViewerSelecting([recoveryURL])}.buttonStyle(CareButtonStyle())}
+                            Text("Только наши BuildCache, после проверки. Закройте сборки. Корзина не освобождает место сразу; возврат через «Вернуть» в Finder. Чужие кеши, cookies и сессии не затрагиваются.").font(.caption)
+                        }.padding(.top,7)
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showCleanup)
+                }
+                Panel(title:"05 / РАБОЧЕЕ МЕСТО"){
+                    DisclosureGroup("Открыть папку",isExpanded:$showWorkspace){
+                        VStack(alignment:.leading,spacing:6){
+                            ForEach(KnownWorkspace.allCases){workspace in
+                                Button(workspace.rawValue){openWorkspace(workspace)}.buttonStyle(CareButtonStyle())
+                            }
+                            Text("Только открытие существующих папок. Файлы не перемещаются и не переименовываются.").font(.caption)
+                        }.padding(.top,7)
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showWorkspace)
+                }
+                Panel(title:"06 / ИНСТРУМЕНТЫ"){
                     DisclosureGroup("Открыть инструменты macOS",isExpanded:$showTools){
                     VStack(alignment:.leading,spacing:6){
                         Button("Мониторинг системы"){launchApp(bundle:"com.apple.ActivityMonitor")}.buttonStyle(CareButtonStyle())
                         Button("Настройки системы → Хранилище"){launchApp(bundle:"com.apple.systempreferences")}.buttonStyle(CareButtonStyle())
                         if let url=moleURL(){Button("Открыть установленный Mole"){launchURL(url)}.buttonStyle(CareButtonStyle())}
-                        Text("Открываются по нажатию. Очистка, удаление приложений, cookies и сессий не выполняются.").font(.caption)
+                        Text("Открываются по нажатию. Удаление приложений, cookies и сессий не выполняется.").font(.caption)
                     }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showTools)
                 }
                 #else
                 Text("На iPhone и Watch — только доступные показатели. Системной очистки нет.").font(.caption)
                 #endif
-                Text("Только чтение • без очистки и передачи данных.").font(.caption)
+                Text("Без автоочистки и передачи данных.").font(.caption)
             }.padding(13).foregroundStyle(ink)
         }.background(canvas.ignoresSafeArea()).preferredColorScheme(.light)
         .transaction{if reduceMotion{$0.animation=nil;$0.disablesAnimations=true}}
@@ -374,6 +568,13 @@ struct Dashboard:View {
         #endif
         #if os(macOS)
         .frame(minWidth:450,minHeight:520)
+        .onChange(of:target){cleanupPlan=nil;cleanupText="Нужен новый предпросмотр.";recoveryURL=nil}
+        .alert("Переместить выбранный кеш в Корзину?",isPresented:$confirmTrash){
+            Button("Отмена",role:.cancel){}
+            Button("В Корзину",role:.destructive){performCleanup()}
+        }message:{
+            Text(cleanupConfirmationMessage)
+        }
         .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]){r in
             switch r {
             case .success(let url):
@@ -393,6 +594,42 @@ struct Dashboard:View {
         #endif
     }
     #if os(macOS)
+    private var cleanupConfirmationMessage:String {
+        let summary=cleanupPlan.map { "\(gigabytes($0.bytes)), файлов: \($0.files)." } ?? ""
+        return "Только BuildCache проекта \(target.rawValue). \(summary) Проверьте, что сборки завершены. Корзина не очищается; место освободится не сразу. Данные можно вернуть в Finder."
+    }
+    func prepareCleanup(){
+        let chosen=target
+        cleanupPlan=nil;recoveryURL=nil;cleanupBusy=true;cleanupText="Проверка…"
+        DispatchQueue.global(qos:.utility).async{
+            let home=FileManager.default.homeDirectoryForCurrentUser
+            do{
+                let plan=try ownBuildCachePreview(project:try chosen.verifiedParent(home:home),home:home)
+                DispatchQueue.main.async{
+                    if target==chosen{
+                        cleanupPlan=plan
+                        cleanupText="Проверено: "+ByteCountFormatter.string(fromByteCount:plan.bytes,countStyle:.file)+", файлов: "+String(plan.files)
+                    }
+                    cleanupBusy=false
+                }
+            }catch{
+                DispatchQueue.main.async{cleanupText=(error as? CleanupError)?.localizedDescription ?? "Предпросмотр недоступен. Ничего не перемещено.";cleanupBusy=false}
+            }
+        }
+    }
+    func performCleanup(){
+        guard let plan=cleanupPlan,!cleanupBusy else{return}
+        let chosen=target
+        cleanupPlan=nil;cleanupBusy=true;cleanupText="Повторная проверка…"
+        DispatchQueue.global(qos:.utility).async{
+            do{
+                let result=try trashOwnBuildCache(target:chosen,confirmed:plan)
+                DispatchQueue.main.async{recoveryURL=result;cleanupText="Перемещено в Корзину. Чтобы вернуть, Finder → Корзина → Вернуть.";cleanupBusy=false}
+            }catch{
+                DispatchQueue.main.async{cleanupText=(error as? CleanupError)?.localizedDescription ?? "Не удалось переместить в Корзину. Проверьте Finder; повторная проверка обязательна.";cleanupBusy=false}
+            }
+        }
+    }
     func detectLeftovers(){
         detecting=true;leftoverText="Проверка…"
         DispatchQueue.global(qos:.utility).async{
@@ -495,10 +732,35 @@ func syntheticTest(){
     try! fm.createSymbolicLink(at:base.appendingPathComponent("com.example.link"),withDestinationURL:outside)
     let ghosts=try! leftoverPreview(base:base){$0 == "com.example.present"}
     precondition(ghosts.matched==2 && ghosts.registered==1 && ghosts.candidates==1 && !ghosts.partial)
+    // Synthetic compiler cache validation, stale plan detection, unknown file and link fail-closed.
+    // Deliberately never call trashItem in a test.
+    let testHome=base.resolvingSymlinksInPath(),project=testHome.appendingPathComponent("synthetic-project",isDirectory:true)
+    let cache=project.appendingPathComponent("BuildCache",isDirectory:true)
+    try! fm.createDirectory(at:cache,withIntermediateDirectories:true)
+    try! Data(repeating:1,count:1024).write(to:cache.appendingPathComponent("Module.pcm"))
+    let plan=try! ownBuildCachePreview(project:project,home:testHome)
+    precondition(plan.files==1 && plan.entries==1 && plan.bytes>=0)
+    precondition((try! revalidateOwnBuildCache(project:project,home:testHome,plan:plan)).path==cache.path)
+    try! Data(repeating:2,count:2048).write(to:cache.appendingPathComponent("Another.swiftmodule"))
+    do{_ = try revalidateOwnBuildCache(project:project,home:testHome,plan:plan);fatalError("stale plan allowed")}catch{}
+    do{_ = try ownBuildCachePreview(project:project,home:testHome,limit:0);fatalError("incomplete preview allowed")}catch{}
+    let unknown=cache.appendingPathComponent("unknown.txt");try! Data("SYNTHETIC UNKNOWN".utf8).write(to:unknown)
+    do{_ = try ownBuildCachePreview(project:project,home:testHome);fatalError("unknown file allowed")}catch{}
+    // Move synthetic fixture aside, not to Trash, then create a fresh cache test.
+    try! fm.moveItem(at:cache,to:project.appendingPathComponent("fixture-unknown"))
+    try! fm.createDirectory(at:cache,withIntermediateDirectories:true)
+    try! fm.createSymbolicLink(at:cache.appendingPathComponent("Outside.pcm"),withDestinationURL:outside)
+    do{_ = try ownBuildCachePreview(project:project,home:testHome);fatalError("symlink allowed")}catch{}
+    try! fm.moveItem(at:cache,to:project.appendingPathComponent("fixture-link"))
+    try! fm.createDirectory(at:cache,withIntermediateDirectories:true)
+    let regular=cache.appendingPathComponent("Module.pcm")
+    try! Data(repeating:1,count:1024).write(to:regular)
+    try! fm.linkItem(at:regular,to:cache.appendingPathComponent("Hard.pcm"))
+    do{_ = try ownBuildCachePreview(project:project,home:testHome);fatalError("hardlink allowed")}catch{}
     let c=CPUSampler();_ = c.read();Thread.sleep(forTimeInterval:0.25)
     let cpu=c.read();precondition(cpu.map{(0...100).contains($0)} ?? false)
     let m=Monitor();m.sample();precondition(m.snapshot.ramBytes>0 && m.snapshot.diskFree.map{$0>=0}==true)
-    print("PASS — real public CPU sample, physical RAM, volume, thermal and battery read; synthetic cache aggregate, broad-root rejection, symlink rejection, bounded scan, synthetic leftover counts and link exclusion. No user caches inspected.")
+    print("PASS — real public CPU sample, physical RAM, volume, thermal and battery read; synthetic cache aggregate, broad-root rejection, symlink rejection, bounded scan, synthetic leftover counts and link exclusion; own synthetic BuildCache strict validation, stale/partial/unknown/symlink/hardlink rejection. No real cache scan or Trash operation.")
 }
 #endif
 @main struct SystemCareApp:App{

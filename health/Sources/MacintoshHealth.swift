@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import UniformTypeIdentifiers
+import Darwin
 #if os(macOS)
 import AppKit
 #endif
@@ -22,6 +23,75 @@ struct Journal: Codable, Equatable {
 let moodNames = ["Очень тяжело", "Тяжело", "Нейтрально", "Хорошо", "Очень хорошо"]
 let symptomNames = ["Стресс","Усталость","Напряжение","Дискомфорт","Другое"]
 
+// Storage policy: trust the OS-provided home root, but never follow links in the
+// application-support path below it. Synthetic test/demo roots are explicitly isolated.
+enum JournalPaths {
+    static func publicFolder()throws->URL {
+        guard let base=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else{throw CocoaError(.fileReadNoPermission)}
+        let home=URL(fileURLWithPath:NSHomeDirectory(),isDirectory:true).standardizedFileURL
+        let u=base.standardizedFileURL
+        guard u.path.hasPrefix(home.path+"/") else{throw CocoaError(.fileReadNoPermission)}
+        let canonicalHome=try canonicalExisting(home)
+        let relative=String(u.path.dropFirst(home.path.count+1))
+        return canonicalHome.appendingPathComponent(relative,isDirectory:true).appendingPathComponent("MacintoshHealth.LocalJournalV2",isDirectory:true).standardizedFileURL
+    }
+    // POSIX realpath of an OS-provided existing base handles macOS /var -> /private/var.
+    static func canonicalExisting(_ url:URL)throws->URL {
+        guard let resolved=url.standardizedFileURL.path.withCString({realpath($0,nil)}) else{throw CocoaError(.fileReadNoPermission)}
+        defer{free(resolved)}
+        return URL(fileURLWithPath:String(cString:resolved),isDirectory:true)
+    }
+    static func infoPath(_ path:String)throws->stat?{
+        var st=stat()
+        let (result,e)=path.withCString{p in let r=lstat(p,&st);return(r,errno)}
+        if result==0{return st}
+        if e==ENOENT{return nil}
+        throw CocoaError(.fileReadNoPermission)
+    }
+    static func info(_ url:URL)throws->stat?{try infoPath(url.path)}
+    static func validateFolder(_ folder:URL,allowMissing:Bool)throws {
+        // OS-authorized existing home root, or our own isolated demo/test temporary root.
+        // Do not traverse macOS system firmlinks above these trusted roots.
+        let roots=[URL(fileURLWithPath:NSHomeDirectory(),isDirectory:true),FileManager.default.temporaryDirectory].compactMap{try? canonicalExisting($0)}
+            .sorted{$0.path.count>$1.path.count}
+        let u=folder.path
+        guard folder.isFileURL, let root=roots.first(where:{u.hasPrefix($0.path+"/")}) else{throw CocoaError(.fileReadNoPermission)}
+        let parts=u.dropFirst(root.path.count+1).split(separator:"/",omittingEmptySubsequences:false)
+        guard !parts.isEmpty,parts.allSatisfy({!$0.isEmpty && $0 != "." && $0 != ".."}) else{throw CocoaError(.fileReadNoPermission)}
+        var current=root.path
+        for part in parts{
+            current+="/"+part
+            if let st=try infoPath(current){
+                guard (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{throw CocoaError(.fileReadNoPermission)}
+                if current==u{guard st.st_uid==getuid() else{throw CocoaError(.fileReadNoPermission)}}
+            }else if !allowMissing {throw CocoaError(.fileNoSuchFile)}
+        }
+    }
+    // Returns existence without following even a broken symlink.
+    static func validateFile(_ file:URL,allowMissing:Bool)throws->Bool{
+        let u=file,folder=u.deletingLastPathComponent()
+        guard u.lastPathComponent=="journal.json" else{throw CocoaError(.fileReadNoPermission)}
+        try validateFolder(folder,allowMissing:allowMissing)
+        if let st=try info(u){
+            guard (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG),st.st_uid==getuid(),st.st_nlink==1 else{throw CocoaError(.fileReadNoPermission)}
+            return true
+        }
+        if allowMissing{return false}
+        throw CocoaError(.fileNoSuchFile)
+    }
+    static func ensureMode(_ url:URL,_ mode:Int)throws {
+        guard let st=try info(url),st.st_uid==getuid() else{throw CocoaError(.fileReadNoPermission)}
+        if Int(st.st_mode & mode_t(0o777)) != mode {
+            let fd=url.path.withCString{open($0,O_RDONLY|O_NOFOLLOW)}
+            guard fd>=0 else{throw CocoaError(.fileReadNoPermission)}
+            defer{_ = close(fd)}
+            var actual=stat()
+            guard fstat(fd,&actual)==0,actual.st_uid==getuid(),actual.st_ino==st.st_ino,actual.st_dev==st.st_dev,
+                 (actual.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) || (actual.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG),
+                 fchmod(fd,mode_t(mode))==0 else{throw CocoaError(.fileReadNoPermission)}
+        }
+    }
+}
 // Fresh, independent public schema: reject unknown fields rather than altering older records.
 struct JournalSchema {
     static let knownRoot:Set<String> = ["version","checkIns"]
@@ -41,23 +111,18 @@ struct JournalSchema {
         return decoded
     }
     static func checkedFile(_ file:URL)throws{
-        let folder=file.deletingLastPathComponent().standardizedFileURL
-        let canonical=file.standardizedFileURL
-        guard canonical.lastPathComponent=="journal.json",
-              canonical.resolvingSymlinksInPath().path==canonical.path,
-              folder.resolvingSymlinksInPath().path==folder.path,
-              let f=try? canonical.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
-              f.isRegularFile==true,f.isSymbolicLink != true,
-              let d=try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
-              d.isDirectory==true,d.isSymbolicLink != true else {throw CocoaError(.fileReadNoPermission)}
+        _ = try JournalPaths.validateFile(file,allowMissing:false)
     }
     static func write(_ data:Data,to file:URL)throws {
+        try JournalPaths.validateFolder(file.deletingLastPathComponent(),allowMissing:false)
+        _ = try JournalPaths.validateFile(file,allowMissing:true)
         #if os(iOS) || os(watchOS)
         try data.write(to:file,options:[.atomic,.completeFileProtection])
         #else
         try data.write(to:file,options:.atomic)
         #endif
-        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+        _ = try JournalPaths.validateFile(file,allowMissing:false)
+        try JournalPaths.ensureMode(file,0o600)
     }
     static func readFile(_ file:URL)throws->Journal{
         try checkedFile(file)
@@ -73,22 +138,23 @@ final class JournalStore: ObservableObject {
     let demo: Bool
     init(folder override: URL? = nil, demo:Bool = false) {
         self.demo = demo
-        let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first
-        folder = override ?? (base ?? FileManager.default.temporaryDirectory).appendingPathComponent("MacintoshHealth.LocalJournalV2",isDirectory:true)
+        let chosen=override ?? (try? JournalPaths.publicFolder())
+        folder=chosen ?? FileManager.default.temporaryDirectory.appendingPathComponent("MacintoshHealthUnavailable",isDirectory:true)
         file=folder.appendingPathComponent("journal.json",isDirectory:false)
-        // If a valid private location cannot be found, block persistence instead of falling back to temporary storage.
-        if override == nil && base == nil { error="Не удалось определить приватную папку."; blocked=true; return }
+        guard chosen != nil else{error="Не удалось определить приватную папку.";blocked=true;return}
         do {
+            try JournalPaths.validateFolder(folder,allowMissing:true)
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-            try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path)
+            try JournalPaths.validateFolder(folder,allowMissing:false)
+            try JournalPaths.ensureMode(folder,0o700)
             #if os(iOS) || os(watchOS)
             var directory=folder; var props=URLResourceValues()
             props.isExcludedFromBackup=true
             try directory.setResourceValues(props)
             #endif
-            if FileManager.default.fileExists(atPath:file.path) {
+            if try JournalPaths.validateFile(file,allowMissing:true) {
                 journal = try JournalSchema.readFile(file)
-                try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+                try JournalPaths.ensureMode(file,0o600)
             }
         } catch {blocked=true;self.error="Не удалось открыть журнал. Данные не перезаписываются. Проверьте доступ к локальному хранилищу."}
     }
@@ -111,7 +177,8 @@ final class JournalStore: ObservableObject {
     }
     @discardableResult func clear()->Bool {
         do{
-            if FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
+            try JournalPaths.validateFolder(folder,allowMissing:false)
+            if try JournalPaths.validateFile(file,allowMissing:true){try FileManager.default.removeItem(at:file)}
             journal=Journal();error=nil;blocked=false;return true
         }catch{self.error="Не удалось удалить журнал.";return false}
     }
@@ -216,6 +283,30 @@ struct MoodTrend:View{
         }.accessibilityLabel("График последних отметок настроения")
     }
 }
+// watchOS does not provide DisclosureGroup; use a native button and conditional content.
+struct HealthDisclosure<Content:View>:View {
+    let title:String
+    @Binding var isExpanded:Bool
+    @ViewBuilder let content:Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    init(_ title:String,isExpanded:Binding<Bool>,@ViewBuilder content:()->Content){
+        self.title=title;self._isExpanded=isExpanded;self.content=content()
+    }
+    var body:some View {
+        #if os(watchOS)
+        VStack(alignment:.leading,spacing:4){
+            Button{
+                if reduceMotion{isExpanded.toggle()}
+                else{withAnimation(.easeInOut(duration:0.18)){isExpanded.toggle()}}
+            }label:{HStack{Text(title).font(.caption);Spacer();Image(systemName:isExpanded ? "chevron.down":"chevron.right").accessibilityHidden(true)}}
+                .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(isExpanded ? "Expanded":"Collapsed")
+            if isExpanded{content}
+        }
+        #else
+        DisclosureGroup(title,isExpanded:$isExpanded){content}
+        #endif
+    }
+}
 struct MainView:View {
     @ObservedObject var store:JournalStore
     @State private var mood:Int?=nil
@@ -262,7 +353,7 @@ struct MainView:View {
                         #endif
                         Button{save()}label:{Text("Сохранить отметку").font(.system(.body,design:.monospaced)).frame(maxWidth:.infinity,minHeight:34)}
                            .buttonStyle(.borderedProminent).tint(GraphiteTheme.ink).disabled(mood==nil)
-                        DisclosureGroup("Дополнительно · необязательно",isExpanded:$details){
+                        HealthDisclosure("Дополнительно",isExpanded:$details){
                             VStack(alignment:.leading,spacing:10){
                                 Text("0 — нет / низко; 4 — сильно / высоко").font(.caption)
                                 MetricRow(label:"Тревога",value:$anxiety)
@@ -281,7 +372,7 @@ struct MainView:View {
                     VStack(alignment:.leading,spacing:9){
                         if hidden{Text("Личные данные скрыты").font(.caption)}
                         else{
-                            DisclosureGroup("Показать историю и график",isExpanded:$history){
+                            HealthDisclosure("История и график",isExpanded:$history){
                                 VStack(alignment:.leading,spacing:8){
                                     MoodTrend(entries:store.journal.checkIns)
                                     ForEach(store.journal.checkIns.sorted{$0.time>$1.time}){entry in
@@ -355,7 +446,12 @@ struct MacintoshHealthApp:App{
         #if os(macOS)
         if CommandLine.arguments.contains("--self-test"){Self.runTests();exit(0)}
         let demo=CommandLine.arguments.contains("--demo") || (Bundle.main.object(forInfoDictionaryKey:"MacintoshDemoMode") as? Bool == true)
-        let folder=demo ? FileManager.default.temporaryDirectory.appendingPathComponent("MacintoshHealthDemo-"+UUID().uuidString,isDirectory:true):nil
+        let folder:URL?
+        if demo{
+            guard let temp=try? JournalPaths.canonicalExisting(FileManager.default.temporaryDirectory) else{print("Demo storage unavailable");exit(1)}
+            folder=temp.appendingPathComponent("MacintoshHealthDemo-"+UUID().uuidString,isDirectory:true)
+        }else{folder=nil}
+
         _store=StateObject(wrappedValue:JournalStore(folder:folder,demo:demo))
         #else
         _store=StateObject(wrappedValue:JournalStore())
@@ -371,7 +467,7 @@ struct MacintoshHealthApp:App{
     }
     #if os(macOS)
     static func runTests(){
-        let folder=FileManager.default.temporaryDirectory.appendingPathComponent("MacintoshHealthTest-"+UUID().uuidString,isDirectory:true)
+        let folder=(try! JournalPaths.canonicalExisting(FileManager.default.temporaryDirectory)).appendingPathComponent("MacintoshHealthTest-"+UUID().uuidString,isDirectory:true)
         defer{try? FileManager.default.removeItem(at:folder)}
         let first=JournalStore(folder:folder,demo:true)
         precondition(first.error==nil)
@@ -411,7 +507,39 @@ struct MacintoshHealthApp:App{
         let corrupt=JournalStore(folder:folder,demo:true)
         precondition(corrupt.error != nil && !corrupt.add(synthetic))
         precondition(String(data:try! Data(contentsOf:bad),encoding:.utf8)=="CORRUPT TEST")
-        print("PASS — synthetic ordinary check-ins and notes, exact reload and export, validation, unknown schema rejected without overwrite, permissions 0600, row/all deletion, corrupt data protection; no real records touched.")
+        // A linked folder, linked/broken journal and folder swapped after open must fail closed.
+        let sandbox=folder.appendingPathComponent("link-fixtures",isDirectory:true)
+        let outside=sandbox.appendingPathComponent("outside",isDirectory:true)
+        try! FileManager.default.createDirectory(at:outside,withIntermediateDirectories:true,attributes:[.posixPermissions:0o755])
+        let sentinel=outside.appendingPathComponent("sentinel")
+        let marker=Data("SYNTHETIC OUTSIDE".utf8);try! marker.write(to:sentinel)
+        let beforeMode=(try! FileManager.default.attributesOfItem(atPath:outside.path)[.posixPermissions] as! NSNumber).intValue
+        let linkedFolder=sandbox.appendingPathComponent("linked-folder",isDirectory:true)
+        try! FileManager.default.createSymbolicLink(at:linkedFolder,withDestinationURL:outside)
+        let blockedFolder=JournalStore(folder:linkedFolder,demo:true)
+        precondition(blockedFolder.error != nil && !blockedFolder.add(synthetic) && !blockedFolder.clear())
+        precondition((try! Data(contentsOf:sentinel))==marker && !FileManager.default.fileExists(atPath:outside.appendingPathComponent("journal.json").path))
+        precondition((try! FileManager.default.attributesOfItem(atPath:outside.path)[.posixPermissions] as! NSNumber).intValue==beforeMode)
+        let safeFolder=sandbox.appendingPathComponent("own",isDirectory:true)
+        try! FileManager.default.createDirectory(at:safeFolder,withIntermediateDirectories:true)
+        let linkedFile=safeFolder.appendingPathComponent("journal.json")
+        try! FileManager.default.createSymbolicLink(at:linkedFile,withDestinationURL:sentinel)
+        let blockedFile=JournalStore(folder:safeFolder,demo:true)
+        precondition(blockedFile.error != nil && !blockedFile.add(synthetic) && !blockedFile.clear())
+        precondition((try! Data(contentsOf:sentinel))==marker)
+        let brokenFolder=sandbox.appendingPathComponent("broken",isDirectory:true)
+        try! FileManager.default.createDirectory(at:brokenFolder,withIntermediateDirectories:true)
+        let missingTarget=outside.appendingPathComponent("does-not-exist")
+        try! FileManager.default.createSymbolicLink(at:brokenFolder.appendingPathComponent("journal.json"),withDestinationURL:missingTarget)
+        let brokenStore=JournalStore(folder:brokenFolder,demo:true)
+        precondition(brokenStore.error != nil && !brokenStore.add(synthetic) && !brokenStore.clear() && !FileManager.default.fileExists(atPath:missingTarget.path))
+        let swap=sandbox.appendingPathComponent("swap",isDirectory:true)
+        let swapStore=JournalStore(folder:swap,demo:true);precondition(swapStore.error==nil)
+        try! FileManager.default.moveItem(at:swap,to:sandbox.appendingPathComponent("swap-original"))
+        try! FileManager.default.createSymbolicLink(at:swap,withDestinationURL:outside)
+        precondition(!swapStore.add(synthetic) && !swapStore.clear())
+        precondition((try! Data(contentsOf:sentinel))==marker && !FileManager.default.fileExists(atPath:outside.appendingPathComponent("journal.json").path))
+        print("PASS — synthetic generic journal, ordinary check-in reload/export, unknown schema rejection, linked folder/file, unchanged outside mode/data and post-open path swap rejection; no real records touched.")
     }
     #endif
 }

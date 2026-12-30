@@ -44,7 +44,8 @@ struct MacintoshLive: Widget {
         ActivityConfiguration(for: SessionActivity.self) { context in
             VStack(spacing: 6) {
                 HStack {
-                    Image(systemName: context.attributes.symbol).font(.title2)
+                    Image(systemName: "desktopcomputer").font(.title2)
+                    Image(systemName: context.attributes.symbol).font(.caption) 
                     Spacer()
                     Countdown(state: context.state)
                     Image(systemName: context.state.paused ? "pause.fill" : "timer")
