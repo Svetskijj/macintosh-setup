@@ -43,7 +43,7 @@ import CryptoKit
               let height=properties[kCGImagePropertyPixelHeight] as? Int,
               (1...4096).contains(width),(1...4096).contains(height),width*height<=4_000_000,
               let image=CGImageSourceCreateImageAtIndex(source,0,nil) else{return}
-        let keys=Set(["rest","sleep","lowBattery","celebrate","running","waiting","static"])
+        let keys=Set(["rest","sleep","lowBattery","celebrate","running","waiting","review","idle","static"])
         let chosen=manifest.states.filter{keys.contains($0.key)}
         guard chosen["static"] != nil,chosen["rest"] != nil,chosen.values.allSatisfy({seq in
             (1...16).contains(seq.frames.count) && seq.frames.allSatisfy{f in
@@ -58,7 +58,7 @@ import CryptoKit
         if let seq=poses[pose.atlasKey] ?? poses["static"],seq.frames.indices.contains(index) {
             return max(0.25,Double(seq.frames[index].durationMs)/1000)
         }
-        return pose == .rest ? 1.4 : 0.7
+        return pose == .rest || pose == .idle ? 1.4 : 0.7
     }
     func frame(_ pose:MobilePetPose,index:Int)->CGImage? {
         guard let atlas,let sequence=poses[pose.atlasKey] ?? poses["static"],sequence.frames.indices.contains(index) else{return nil}
@@ -125,7 +125,7 @@ struct MobilePetView: View {
                         Image(decorative:image,scale:1).resizable().interpolation(.none).scaledToFit()
                     } else {
                         GenericPixelPet(pose:pose,blink:animate && frame==1)
-                            .offset(y:animate && pose == .happy && frame==1 ? -2:0)
+                            .offset(y:animate && (pose == .happy || pose == .exercise || pose == .focus) && frame==1 ? -2:0)
                     }
                 }
                 #if os(watchOS)
@@ -170,11 +170,13 @@ struct MobilePetScreen: View {
     @ObservedObject var model:TimerModel
     @StateObject private var status=DeviceStatusModel()
     @Binding var controlsVisible:Bool
+    @State private var mode:MobilePetMode = .automatic
+    @State private var petMenu=false
     @Environment(\.scenePhase) private var phase
     private var pose:MobilePetPose {
         .choose(active:phase == .active,level:status.batteryLevel,
                 charging:status.charge == .charging || status.charge == .full,
-                noNetwork:status.connection == .unavailable,session:model.state)
+                noNetwork:status.connection == .unavailable,session:model.state,mode:mode)
     }
     var body:some View {
         VStack(spacing:7) {
@@ -197,7 +199,47 @@ struct MobilePetScreen: View {
                     .accessibilityLabel("Таймер · "+model.state.kind.label)
                     .accessibilityValue("\(seconds/60) мин \(seconds%60) сек")
             }
+            if !controlsVisible {
+                HStack(spacing:6) {
+                    Button(action:model.toggle) {
+                        Image(systemName:model.state.phase == .running ? "pause.fill":"play.fill")
+                            .frame(maxWidth:.infinity,minHeight:44)
+                            .foregroundStyle(.black)
+                            .background(.white,in:Capsule())
+                    }
+                    .accessibilityLabel(model.state.phase == .running ? "Пауза":"Запустить таймер")
+                    Button { petMenu=true } label: {
+                        Image(systemName:mode.symbol)
+                            .frame(maxWidth:.infinity,minHeight:44)
+                            .background(.white.opacity(0.13),in:Capsule())
+                    }
+                    .accessibilityLabel("Настроение питомца: "+mode.label)
+                }
+                .buttonStyle(.plain)
+                .confirmationDialog("Питомец",isPresented:$petMenu,titleVisibility:.visible) {
+                    ForEach(MobilePetMode.allCases) { choice in
+                        Button(choice.label) { mode=choice }
+                    }
+                    Button("Отмена",role:.cancel){}
+                }
+                HStack(spacing:2) {
+                    Image(systemName:model.state.kind.symbol)
+                    Text(model.state.kind.label)
+                    Spacer(minLength:0)
+                    Image(systemName:mode.symbol).accessibilityLabel(mode.label)
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
         }
-        .onChange(of:phase){_,value in if value == .active {model.refresh()}}
+        .task(id:mode) {
+            guard mode == .exercise else{return}
+            do {try await Task.sleep(nanoseconds:30_000_000_000)} catch {return}
+            guard !Task.isCancelled, mode == .exercise else{return}
+            mode = .automatic
+        }
+        .onChange(of:phase){_,value in
+            if value == .active {model.refresh()}
+            else if mode == .exercise {mode = .automatic}
+        }
     }
 }

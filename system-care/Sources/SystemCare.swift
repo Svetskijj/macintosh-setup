@@ -23,7 +23,33 @@ struct StatusSnapshot: Codable {
     var network = "Проверка…"
     var battery: Int? = nil
     var thermal = "—"
+    var uptime:TimeInterval? = nil
+    var lowPower:Bool? = nil
     var updated = Date()
+}
+// In-memory only; bounded rolling readings, no logs and no new timer.
+struct SessionReadings {
+    private(set) var samples:[StatusSnapshot]=[]
+    static let capacity=12
+    mutating func record(_ sample:StatusSnapshot){
+        if let last=samples.last,sample.updated<last.updated{samples=[]}
+        samples.append(sample)
+        if samples.count>Self.capacity{samples.removeFirst(samples.count-Self.capacity)}
+    }
+    mutating func reset(){samples=[]}
+    var duration:Double?{guard let first=samples.first,let last=samples.last,samples.count>1 else{return nil};return max(0,last.updated.timeIntervalSince(first.updated))}
+    var cpuValues:[Double]{samples.compactMap(\.cpu)}
+    var cpuAverage:Double?{let values=cpuValues;return values.isEmpty ? nil:values.reduce(0,+)/Double(values.count)}
+    var batteryChange:Int?{guard samples.count>1,let start=samples.first?.battery,let end=samples.last?.battery else{return nil};return end-start}
+    var diskChange:Double?{guard samples.count>1,let start=samples.first?.diskFree,let end=samples.last?.diskFree else{return nil};return Double(end)-Double(start)}
+}
+func elapsedText(_ value:Double?)->String{
+    guard let value,value>=0,value.isFinite else{return "—"}
+    let seconds=Int(min(value,Double(Int.max/2)))
+    if seconds>=86_400{return "\(seconds/86400) д \(seconds/3600%24) ч"}
+    if seconds>=3600{return "\(seconds/3600) ч \(seconds/60%60) мин"}
+    if seconds>=60{return "\(seconds/60) мин \(seconds%60) с"}
+    return "\(seconds) с"
 }
 func gigabytes(_ n:Int64?)->String{
     guard let n else{return "—"}
@@ -84,6 +110,7 @@ func batteryLevel()->Int? {
 final class Monitor:ObservableObject {
     static let shared=Monitor()
     @Published var snapshot=StatusSnapshot()
+    private(set) var readings=SessionReadings()
     private let path=NWPathMonitor()
     private var timer:Timer?
     private var cadence:TimeInterval=0
@@ -147,8 +174,14 @@ final class Monitor:ObservableObject {
         }
         s.battery=batteryLevel()
         s.thermal=heat();s.updated=Date()
+        s.uptime=ProcessInfo.processInfo.systemUptime
+        #if os(macOS) || os(iOS) || os(watchOS)
+        s.lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
+        #endif
+        readings.record(s)
         snapshot=s
     }
+    func resetReadings(){readings.reset();sample()}
 }
 #if os(macOS)
 struct CacheSummary {
@@ -449,6 +482,31 @@ struct Metric:View{
         .animation(reduceMotion ? nil:.easeInOut(duration:0.2),value:value)
     }
 }
+struct SessionPanel:View{
+    let readings:SessionReadings
+    let reset:()->Void
+    func signed(_ value:Double,unit:String)->String{String(format:"%+.1f %@",value,unit)}
+    var body:some View {
+        VStack(alignment:.leading,spacing:7){
+            HStack{Text("\(readings.samples.count)/\(SessionReadings.capacity) замеров").font(.caption);Spacer();Button(action:reset){Image(systemName:"arrow.counterclockwise")}.buttonStyle(CareButtonStyle()).accessibilityLabel("Начать новый локальный замер")}
+            Text("Интервал: "+elapsedText(readings.duration)).font(.caption)
+            #if os(macOS)
+            if let average=readings.cpuAverage{
+                Text("Среднее CPU: "+String(format:"%.0f%%",average)).font(.system(size:12,weight:.semibold,design:.monospaced))
+                HStack(alignment:.bottom,spacing:3){
+                    ForEach(Array(readings.samples.enumerated()),id:\.offset){_,sample in
+                        VStack{Spacer(minLength:0);if let cpu=sample.cpu{Rectangle().fill(ink).frame(height:max(1,CGFloat(cpu)*0.4))}else{Rectangle().stroke(ink,lineWidth:0.6).frame(height:2)}}.frame(maxWidth:.infinity)
+                    }
+                }.frame(height:40)
+                .accessibilityLabel("График замеров CPU, среднее "+String(format:"%.0f процентов",average))
+            }
+            #endif
+            if let delta=readings.batteryChange{Text("Батарея: "+String(format:"%+d п.п.",delta)).font(.caption)}
+            if let delta=readings.diskChange{Text("Свободное место: "+signed(delta/1_000_000_000,unit:"ГБ")).font(.caption)}
+            Text("Последние 12 замеров только в памяти приложения. Изменение за интервал, не прогноз.").font(.caption)
+        }
+    }
+}
 struct Dashboard:View {
     #if !os(macOS)
     @Environment(\.scenePhase) private var scenePhase
@@ -498,11 +556,16 @@ struct Dashboard:View {
                         Metric(title:"Батарея",value:s.battery.map{String($0)+"%"} ?? "Недоступно",fraction:s.battery.map{Double($0)/100},icon:"battery.50")
                         Metric(title:"Сеть",value:s.network,icon:"network")
                         Metric(title:"Нагрев",value:s.thermal,icon:"thermometer").accessibilityLabel("Тепловое состояние: "+s.thermal)
+                        Metric(title:"С запуска ОС",value:elapsedText(s.uptime),icon:"clock")
+                        Metric(title:"Экономия",value:s.lowPower.map{$0 ? "Вкл":"Выкл"} ?? "—",icon:"bolt.circle").accessibilityLabel("Режим энергосбережения: "+(s.lowPower.map{$0 ? "Включён":"Выключен"} ?? "Недоступно"))
                         Text(s.updated.formatted(.dateTime.hour().minute().second())).font(.system(size:10,design:.monospaced)).accessibilityLabel("Последнее обновление, "+s.updated.formatted(.dateTime.hour().minute().second()))
                     }
                 }
+                Panel(title:"02 / СЕАНС"){
+                    SessionPanel(readings:monitor.readings,reset:{monitor.resetReadings()})
+                }
                 #if os(macOS)
-                Panel(title:"02 / КЕШ"){
+                Panel(title:"03 / КЕШ"){
                     DisclosureGroup("Выбрать и оценить кеш",isExpanded:$showCache){
                     VStack(alignment:.leading,spacing:8){
                         Text("Одна папка ~/Library/Caches: только объём и число файлов. Без содержимого, имён и ссылок.").font(.caption)
@@ -512,7 +575,7 @@ struct Dashboard:View {
                     }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showCache)
                 }
-                Panel(title:"03 / ОСТАТКИ"){
+                Panel(title:"04 / ОСТАТКИ"){
                     DisclosureGroup("Проверить возможные остатки",isExpanded:$showLeftovers){
                     VStack(alignment:.leading,spacing:8){
                         Text("Прямые папки ~/Library/Caches и регистрация приложений. Без чтения содержимого и других папок; имена не выводятся.").font(.caption)
@@ -523,7 +586,7 @@ struct Dashboard:View {
                     }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showLeftovers)
                 }
-                Panel(title:"04 / КОРЗИНА"){
+                Panel(title:"05 / КОРЗИНА"){
                     DisclosureGroup("Наш кеш сборки",isExpanded:$showCleanup){
                         VStack(alignment:.leading,spacing:8){
                             Picker("Проект",selection:$target){ForEach(OwnBuildCache.allCases){item in Text(item.rawValue).tag(item)}}.disabled(cleanupBusy)
@@ -535,7 +598,7 @@ struct Dashboard:View {
                         }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showCleanup)
                 }
-                Panel(title:"05 / РАБОЧЕЕ МЕСТО"){
+                Panel(title:"06 / РАБОЧЕЕ МЕСТО"){
                     DisclosureGroup("Открыть папку",isExpanded:$showWorkspace){
                         VStack(alignment:.leading,spacing:6){
                             ForEach(KnownWorkspace.allCases){workspace in
@@ -545,7 +608,7 @@ struct Dashboard:View {
                         }.padding(.top,7)
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:showWorkspace)
                 }
-                Panel(title:"06 / ИНСТРУМЕНТЫ"){
+                Panel(title:"07 / ИНСТРУМЕНТЫ"){
                     DisclosureGroup("Открыть инструменты macOS",isExpanded:$showTools){
                     VStack(alignment:.leading,spacing:6){
                         Button("Мониторинг системы"){launchApp(bundle:"com.apple.ActivityMonitor")}.buttonStyle(CareButtonStyle())
@@ -711,6 +774,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSMenuDelegate {
     @objc func terminate(){NSApp.terminate(nil)}
 }
 func syntheticTest(){
+    var readings=SessionReadings()
+    let baseDate=Date(timeIntervalSince1970:1_000_000)
+    for i in 0..<15 {var sample=StatusSnapshot();sample.updated=baseDate.addingTimeInterval(Double(i)*5);sample.cpu=Double(i);sample.battery=90-i;sample.diskFree=Int64(1000+i);readings.record(sample)}
+    precondition(readings.samples.count==12 && readings.duration==55 && readings.cpuAverage==8.5 && readings.batteryChange == -11 && readings.diskChange==11)
+    readings.reset();precondition(readings.samples.isEmpty && readings.cpuAverage==nil && readings.duration==nil)
+    var absent=StatusSnapshot();absent.cpu=nil;absent.battery=nil;absent.diskFree=nil;readings.record(absent)
+    precondition(readings.cpuAverage==nil && readings.batteryChange==nil && readings.diskChange==nil)
     let fm=FileManager.default
     let base=fm.temporaryDirectory.appendingPathComponent("SystemCareTest-"+UUID().uuidString,isDirectory:true)
     defer{try? fm.removeItem(at:base)}
@@ -760,7 +830,7 @@ func syntheticTest(){
     let c=CPUSampler();_ = c.read();Thread.sleep(forTimeInterval:0.25)
     let cpu=c.read();precondition(cpu.map{(0...100).contains($0)} ?? false)
     let m=Monitor();m.sample();precondition(m.snapshot.ramBytes>0 && m.snapshot.diskFree.map{$0>=0}==true)
-    print("PASS — real public CPU sample, physical RAM, volume, thermal and battery read; synthetic cache aggregate, broad-root rejection, symlink rejection, bounded scan, synthetic leftover counts and link exclusion; own synthetic BuildCache strict validation, stale/partial/unknown/symlink/hardlink rejection. No real cache scan or Trash operation.")
+    print("PASS — synthetic rolling-session capacity/reset/missing metrics; real public CPU sample, physical RAM, volume, thermal and battery read; synthetic cache aggregate, broad-root rejection, symlink rejection, bounded scan, synthetic leftover counts and link exclusion; own synthetic BuildCache strict validation, stale/partial/unknown/symlink/hardlink rejection. No real cache scan or Trash operation.")
 }
 #endif
 @main struct SystemCareApp:App{

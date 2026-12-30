@@ -83,7 +83,7 @@ final class PetAtlas {
 enum PetDragDirection {case left,right,stationary}
 enum PetPosePolicy {
     // Movement > low battery > actual local alert > sleep/Focus > calm rest.
-    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false)->String {
+    static func pose(drag:PetDragDirection?,lowBattery:Bool,reaction:String?,sleep:Bool,musicPlaying:Bool=false,training:Bool=false,working:Bool=false,breakActive:Bool=false)->String {
         if let drag {
             switch drag {case .left:return "draggingLeft";case .right:return "draggingRight";case .stationary:return "dragging"}
         }
@@ -92,6 +92,7 @@ enum PetPosePolicy {
         if sleep{return "sleep"}
         if training{return "training"}
         if working{return "working"}
+        if breakActive{return "rest"}
         return musicPlaying ? "musicIdle":"idle"
     }
     static func lookIndex(dx:CGFloat,dy:CGFloat)->Int? {

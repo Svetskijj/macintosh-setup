@@ -44,7 +44,7 @@ struct MacintoshLive: Widget {
         ActivityConfiguration(for: SessionActivity.self) { context in
             VStack(spacing: 6) {
                 HStack {
-                    Image(systemName: "desktopcomputer").font(.title2)
+                    StaticWidgetPet().frame(width:30,height:32)
                     Image(systemName: context.attributes.symbol).font(.caption) 
                     Spacer()
                     Countdown(state: context.state)
@@ -59,7 +59,7 @@ struct MacintoshLive: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: context.attributes.symbol).font(.title2)
+                    StaticWidgetPet().frame(width:34,height:36)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Countdown(state: context.state)
@@ -75,7 +75,7 @@ struct MacintoshLive: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.attributes.symbol)
+                StaticWidgetPet().frame(width:18,height:20)
             } compactTrailing: {
                 Countdown(state: context.state)
                     .font(.system(.caption2, design: .monospaced))
@@ -101,9 +101,9 @@ struct LauncherProvider: TimelineProvider {
 struct PhoneLauncher: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MacintoshTimerLauncher", provider: LauncherProvider()) { _ in
-            VStack {
-                Image(systemName: "desktopcomputer").font(.title)
-                Image(systemName: "timer").font(.title2)
+            VStack(spacing:4) {
+                StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
+                Image(systemName:"timer").font(.caption2).foregroundStyle(.secondary)
             }
             .widgetURL(launchURL)
             .accessibilityLabel("Открыть Macintosh Timer")

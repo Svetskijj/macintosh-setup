@@ -13,7 +13,7 @@ struct WatchGlance: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MacintoshWatchLauncher", provider: WatchProvider()) { _ in
             VStack(spacing: 2) {
-                Image(systemName: "desktopcomputer").font(.title3)
+                StaticWidgetPet().frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             .widgetURL(launchURL)
             .accessibilityLabel("Открыть таймер")

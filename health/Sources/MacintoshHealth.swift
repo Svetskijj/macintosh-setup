@@ -262,25 +262,72 @@ struct MetricRow:View{
         }
     }
 }
+// Observational summaries only. Missing days and optional metrics are never imputed.
+struct JournalInsights {
+    struct Day:Identifiable,Equatable {
+        let date:Date
+        let mood:Double?
+        let count:Int
+        var id:Date{date}
+    }
+    let days:[Day],count:Int,activeDays:Int,latest:Date?
+    let mood:Double?,anxiety:Double?,energy:Double?,wellbeing:Double?
+    static func average(_ values:[Int])->Double?{values.isEmpty ? nil : Double(values.reduce(0,+))/Double(values.count)}
+    static func calculate(entries:[CheckIn],period:Int,now:Date=Date(),calendar:Calendar = .current)->JournalInsights {
+        let length=max(1,min(30,period))
+        let today=calendar.startOfDay(for:now)
+        let dates=(0..<length).reversed().compactMap{calendar.date(byAdding:.day,value:-$0,to:today)}
+        let start=dates.first ?? today
+        let kept=entries.filter{$0.time>=start && $0.time<=now}
+        let groups=Dictionary(grouping:kept){calendar.startOfDay(for:$0.time)}
+        let daily=dates.map{date in
+            let rows=groups[date] ?? []
+            return Day(date:date,mood:average(rows.map{$0.mood+1}),count:rows.count)
+        }
+        return JournalInsights(days:daily,count:kept.count,activeDays:daily.filter{$0.count>0}.count,latest:kept.map(\.time).max(),
+            mood:average(kept.map{$0.mood+1}),anxiety:average(kept.compactMap(\.anxiety)),
+            energy:average(kept.compactMap(\.energy)),wellbeing:average(kept.compactMap(\.wellbeing)))
+    }
+}
 struct MoodTrend:View{
     let entries:[CheckIn]
-    var body:some View{
-        let points=Array(entries.sorted{$0.time<$1.time}.suffix(14))
-        VStack(alignment:.leading,spacing:5){
-            if points.isEmpty{Text("Пока нет отметок").font(.caption)}
-            else{
-                HStack(alignment:.bottom,spacing:3){
-                    ForEach(points){p in
-                        VStack(spacing:2){
-                            Text(String(p.mood+1)).font(.system(size:9,design:.monospaced))
-                            Rectangle().fill(GraphiteTheme.ink).frame(height:CGFloat(p.mood+1)*10)
-                        }.frame(maxWidth:30)
-                    }
-                    Spacer(minLength:0)
-                }.frame(height:75,alignment:.bottom)
-                Text("До 14 последних отметок • 1 = тяжело, 5 = хорошо").font(.caption)
+    @State private var period=7
+    func score(_ value:Double?)->String{value.map{String(format:"%.1f",$0)} ?? "—"}
+    var body:some View {
+        let summary=JournalInsights.calculate(entries:entries,period:period)
+        VStack(alignment:.leading,spacing:9){
+            #if os(watchOS)
+            HStack(spacing:4){ForEach([7,30],id:\.self){days in Button{period=days}label:{Text("\(days) д").font(.caption).frame(maxWidth:.infinity).padding(5).background(period==days ? Color(white:0.66):GraphiteTheme.paper).overlay(Rectangle().stroke(GraphiteTheme.ink,lineWidth:period==days ? 2:1))}.buttonStyle(.plain).accessibilityLabel("\(days) дней").accessibilityAddTraits(period==days ? .isSelected:[])}}
+            #else
+            Picker("Период",selection:$period){Text("7 дней").tag(7);Text("30 дней").tag(30)}.pickerStyle(.segmented)
+            #endif
+            HStack(spacing:6){
+                Text("\(summary.count) отметок").font(.system(size:12,weight:.bold,design:.monospaced))
+                Spacer()
+                Text("\(summary.activeDays)/\(period) дней").font(.caption)
             }
-        }.accessibilityLabel("График последних отметок настроения")
+            if summary.count==0{Text("Пока нет отметок за период").font(.caption)}
+            else{
+                HStack(alignment:.bottom,spacing:2){
+                    ForEach(summary.days){p in
+                        VStack(spacing:2){
+                            Spacer(minLength:0)
+                            if let v=p.mood {Rectangle().fill(GraphiteTheme.ink).frame(height:CGFloat(v)*10)}
+                            else{Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.5).frame(height:2)}
+                        }.frame(maxWidth:.infinity)
+                        .accessibilityLabel(p.date.formatted(.dateTime.day().month())+", "+(p.mood.map{score($0)} ?? "нет отметок"))
+                    }
+                }.frame(height:60,alignment:.bottom)
+                HStack{Text(summary.days.first?.date.formatted(.dateTime.day().month()) ?? "");Spacer();Text("Сегодня")}.font(.caption2)
+                VStack(alignment:.leading,spacing:3){
+                    Text("Настроение: "+score(summary.mood)+" / 5")
+                    Text("Тревога: "+score(summary.anxiety)+" / 4")
+                    Text("Энергия: "+score(summary.energy)+" / 4")
+                    Text("Самочувствие: "+score(summary.wellbeing)+" / 4")
+                }.font(.system(size:11,weight:.medium,design:.monospaced))
+                Text("Среднее по записанным отметкам; пустые дни и шкалы без отметок не учитываются.").font(.caption)
+            }
+        }
     }
 }
 // watchOS does not provide DisclosureGroup; use a native button and conditional content.
@@ -317,6 +364,7 @@ struct MainView:View {
     @State private var note=""
     @State private var details=false
     @State private var history=false
+    @State private var historyLimit=20
     @State private var hidden=false
     @State private var status=""
     @State private var confirmClear=false
@@ -346,6 +394,12 @@ struct MainView:View {
                 RetroPanel(title:"01 / БЫСТРАЯ ОТМЕТКА"){
                     VStack(alignment:.leading,spacing:9){
                         Text("Общее настроение").font(.system(size:12,weight:.bold,design:.monospaced))
+                        if !hidden{
+                            let today=JournalInsights.calculate(entries:store.journal.checkIns,period:1)
+                            if let recent=today.latest{
+                                Text("Сегодня: \(today.count) · "+recent.formatted(date:.omitted,time:.shortened)).font(.caption)
+                            }else{Text("Сегодня ещё нет отметок").font(.caption)}
+                        }
                         #if os(macOS)
                         HStack(spacing:5){ForEach(0..<5){i in MoodButton(index:i,selected:mood==i){mood=i}}}
                         #else
@@ -375,7 +429,7 @@ struct MainView:View {
                             HealthDisclosure("История и график",isExpanded:$history){
                                 VStack(alignment:.leading,spacing:8){
                                     MoodTrend(entries:store.journal.checkIns)
-                                    ForEach(store.journal.checkIns.sorted{$0.time>$1.time}){entry in
+                                    ForEach(Array(store.journal.checkIns.sorted{$0.time>$1.time}.prefix(historyLimit))){entry in
                                         VStack(alignment:.leading,spacing:2){
                                             HStack{
                                                 Text(moodNames[entry.mood]).font(.system(size:12,weight:.bold,design:.monospaced))
@@ -388,6 +442,9 @@ struct MainView:View {
                                             if !entry.symptoms.isEmpty{Text(entry.symptoms.joined(separator:", ")).font(.caption)}
                                             if !entry.note.isEmpty{Text(entry.note).font(.caption)}
                                         }.padding(6).overlay(Rectangle().stroke(GraphiteTheme.dim,lineWidth:0.6))
+                                    }
+                                    if store.journal.checkIns.count>historyLimit {
+                                        Button("Ещё 20 отметок"){historyLimit=min(store.journal.checkIns.count,historyLimit+20)}.buttonStyle(.bordered)
                                     }
                                 }.padding(.top,7)
                             }.font(.caption)
@@ -467,6 +524,17 @@ struct MacintoshHealthApp:App{
     }
     #if os(macOS)
     static func runTests(){
+        var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(secondsFromGMT:0)!
+        let now=Date(timeIntervalSince1970:1_800_000_000)
+        let start=cal.startOfDay(for:now)
+        let prev=cal.date(byAdding:.day,value:-1,to:start)!
+        let old=cal.date(byAdding:.day,value:-8,to:start)!
+        let sample=[CheckIn(time:start,mood:2,anxiety:nil,energy:4),CheckIn(time:start.addingTimeInterval(60),mood:4,anxiety:2,energy:nil),CheckIn(time:prev,mood:0,wellbeing:3),CheckIn(time:old,mood:4),CheckIn(time:now.addingTimeInterval(10),mood:4)]
+        let summary=JournalInsights.calculate(entries:sample,period:7,now:now,calendar:cal)
+        precondition(summary.count==3 && summary.activeDays==2 && summary.days.count==7)
+        precondition(summary.days.last?.mood==4 && summary.days[5].mood==1 && summary.days[0].mood==nil)
+        precondition(summary.mood==3 && summary.anxiety==2 && summary.energy==4 && summary.wellbeing==3)
+        precondition(JournalInsights.calculate(entries:[],period:30,now:now,calendar:cal).mood==nil)
         let folder=(try! JournalPaths.canonicalExisting(FileManager.default.temporaryDirectory)).appendingPathComponent("MacintoshHealthTest-"+UUID().uuidString,isDirectory:true)
         defer{try? FileManager.default.removeItem(at:folder)}
         let first=JournalStore(folder:folder,demo:true)

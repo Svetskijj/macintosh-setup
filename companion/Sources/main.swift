@@ -303,10 +303,23 @@ struct AppLocator {
         return nil
     }
 }
+enum SessionPreset:Int,CaseIterable,Identifiable {
+    case shortBreak=300, focus=1500, deepWork=3000
+    var id:Int {rawValue}
+    var title:String {switch self{case .shortBreak:return "Перерыв 5 мин";case .focus:return "Фокус 25 мин";case .deepWork:return "Работа 50 мин"}}
+}
 enum CompanionReaction:Equatable {case timer,timerDone,power,network,music,output,display,trash,other}
 final class CompanionState: ObservableObject {
     @Published var now = Date()
     @Published var deadline: Date?
+    @Published var preset:SessionPreset = .shortBreak {
+        didSet {preferences?.set(preset.rawValue,forKey:"petSessionPreset")}
+    }
+    @Published private(set) var pausedSeconds:Int?
+    @Published private(set) var sessionFinished=false
+    var sessionActive:Bool {deadline != nil || pausedSeconds != nil}
+    var breakActive:Bool {running && preset == .shortBreak}
+    var sessionLabel:String {pausedSeconds != nil ? "Пауза" : (sessionFinished ? "Завершено" : (running ? preset.title : "Готов"))}
     @Published var floating = false {
         didSet { preferences?.set(floating,forKey:"floatingCompanion") }
     }
@@ -320,7 +333,7 @@ final class CompanionState: ObservableObject {
     @Published var manualWorking=false
     private var workUntil:Date?
     var trainingActive:Bool {trainingUntil.map{$0>now} ?? false}
-    var workingActive:Bool {manualWorking || running || (workUntil.map{$0>now} ?? false)}
+    var workingActive:Bool {manualWorking || (running && preset != .shortBreak) || (workUntil.map{$0>now} ?? false)}
     @Published private(set) var focusEnabled=false
     @Published private(set) var focused:Bool?=nil
     @Published private(set) var focusMessage="Выкл"
@@ -387,6 +400,7 @@ final class CompanionState: ObservableObject {
         locator = AppLocator(workspace:testWorkspace ?? storedWorkspace ?? AppLocator.defaultWorkspace,documents:AppLocator.defaultDocuments)
         floating = preferences?.object(forKey:"floatingCompanion") as? Bool ?? false
         desktopMascot=preferences?.object(forKey:"desktopMascot") as? Bool ?? true
+        preset=SessionPreset(rawValue:preferences?.integer(forKey:"petSessionPreset") ?? 0) ?? .shortBreak
         manualSleep=preferences?.object(forKey:"petManualSleep") as? Bool ?? false
         if preferences?.bool(forKey:"petMusicOptIn")==true {
             self.restoringMusicPreference=true
@@ -431,9 +445,7 @@ final class CompanionState: ObservableObject {
         guard realtimeEnabled,timer==nil,presentationVisible || running else{return}
         let t=Timer(timeInterval:1,repeats:true){[weak self] _ in
             guard let self else{return}
-            let wasRunning=self.running
-            self.now=Date()
-            if wasRunning && !self.running {self.signal("Таймер завершён",reaction:.timerDone)}
+            self.advanceSession(to:Date())
             if let training=self.trainingUntil,training<=self.now {self.trainingUntil=nil}
             if self.presentationVisible {
                 if self.showMusic && self.now.timeIntervalSince(self.lastMedia)>=4 {self.refreshMedia()}
@@ -454,7 +466,7 @@ final class CompanionState: ObservableObject {
         if presentationVisible != visible {
             presentationVisible=visible
             if visible {
-                now=Date()
+                advanceSession(to:Date())
                 // New baseline after hiding; not an invented charge event.
                 battery=PowerStatus.sample();lastPower=now;lastMedia = .distantPast
                 mediaBaseline=false;outputBaseline=false;lastTrashNonempty=nil
@@ -583,9 +595,9 @@ final class CompanionState: ObservableObject {
         let f=DateFormatter(); f.locale=Locale(identifier:"ru_RU");f.dateFormat="HH:mm"
         return f.string(from:now)
     }
-    var remaining:Int { guard let deadline else { return 300 }; return max(0,Int(ceil(deadline.timeIntervalSince(now)))) }
+    var remaining:Int {if let pausedSeconds{return pausedSeconds};if sessionFinished{return 0};guard let deadline else{return preset.rawValue};return max(0,Int(ceil(deadline.timeIntervalSince(now))))}
     var running:Bool { deadline != nil && remaining > 0 }
-    var elapsed:Double { Double(300-remaining)/300 }
+    var elapsed:Double {min(1,max(0,Double(preset.rawValue-remaining)/Double(preset.rawValue)))}
     var countdown:String { String(format:"%02d:%02d",remaining/60,remaining%60) }
     func toggleTraining(){
         now=Date()
@@ -593,11 +605,30 @@ final class CompanionState: ObservableObject {
         else {trainingUntil=now.addingTimeInterval(15);ensureTimer()}
     }
     func toggleWorking(){manualWorking.toggle()}
-    func toggleTimer() {
-        now=Date()
-        if running { deadline=nil;message="Таймер остановлен"; signal("Таймер остановлен",reaction:.timer) }
-        else { deadline=now.addingTimeInterval(300);message="Таймер на пять минут"; signal("Таймер запущен",reaction:.timer);ensureTimer() }
+    func advanceSession(to date:Date) {
+        now=date
+        guard let deadline,deadline<=date else{return}
+        self.deadline=nil;pausedSeconds=nil;sessionFinished=true
+        signal(preset.title+" · завершено",reaction:.timerDone)
     }
+    func selectPreset(_ value:SessionPreset) {
+        guard !sessionActive else{return}
+        preset=value;sessionFinished=false
+    }
+    func toggleTimer() {
+        advanceSession(to:Date())
+        if running {
+            pausedSeconds=remaining;deadline=nil;message="Таймер на паузе"
+            signal(message,reaction:.timer)
+        } else {
+            let duration=pausedSeconds ?? preset.rawValue
+            pausedSeconds=nil;sessionFinished=false
+            deadline=now.addingTimeInterval(Double(duration));message=preset.title
+            signal(message,reaction:.timer);ensureTimer()
+        }
+    }
+    func resetTimer() {deadline=nil;pausedSeconds=nil;sessionFinished=false;message="Таймер сброшен"}
+
     func chooseWorkspace() {
         let panel=NSOpenPanel()
         panel.canChooseDirectories=true; panel.canChooseFiles=false
@@ -721,7 +752,15 @@ struct CompanionView:View {
                     Text("ТАЙМЕР").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundStyle(ash)
                     Text(state.countdown).font(.system(size:20,weight:.bold,design:.monospaced)).monospacedDigit()
                     Spacer()
-                    Button(state.running ? "Стоп" : "5 мин") {state.toggleTimer()}.buttonStyle(.bordered).controlSize(.small)
+                    Button(state.running ? "Пауза":(state.pausedSeconds != nil ? "Продолжить":"Старт")) {state.toggleTimer()}.buttonStyle(.bordered).controlSize(.small)
+                    Button {state.resetTimer()} label:{Image(systemName:"arrow.counterclockwise")}.buttonStyle(.bordered).controlSize(.small).help("Сбросить таймер").accessibilityLabel("Сбросить таймер")
+                }
+                HStack {
+                    Picker("Режим",selection:Binding(get:{state.preset},set:{state.selectPreset($0)})) {
+                        ForEach(SessionPreset.allCases){value in Text(value.title).tag(value)}
+                    }.labelsHidden().disabled(state.sessionActive).controlSize(.small)
+                    Spacer()
+                    Text(state.sessionLabel).font(.system(size:9,design:.monospaced)).foregroundStyle(ash).lineLimit(1)
                 }
                 ProgressView(value:state.elapsed).progressViewStyle(.linear).tint(chalk)
             }.padding(9).background(panel,in:RoundedRectangle(cornerRadius:8))
@@ -861,7 +900,7 @@ struct DesktopMascotView:View {
          )
          .contextMenu {
              Button("Открыть управление",action:openControls)
-             Button("Таймер 5 мин / стоп",action:toggleTimer)
+             Button("Таймер старт / пауза",action:toggleTimer)
              Button("Сон / пробуждение",action:toggleSleep)
              Button("Разминка 15 с / стоп",action:toggleTraining)
              Button("Рабочий режим / стоп",action:toggleWorking)
@@ -1058,6 +1097,15 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         controls.target=self;menu.addItem(controls)
         let timer=NSMenuItem(title:"Таймер 5 мин",action:#selector(toggleTimer(_:)),keyEquivalent:"")
         timer.target=self;menu.addItem(timer);statusTimerItem=timer
+        let modes=NSMenuItem(title:"Режим таймера",action:nil,keyEquivalent:"")
+        let modeMenu=NSMenu();modeMenu.autoenablesItems=false
+        for preset in SessionPreset.allCases {
+            let entry=NSMenuItem(title:preset.title,action:#selector(setSessionPreset(_:)),keyEquivalent:"")
+            entry.tag=preset.rawValue;entry.target=self;modeMenu.addItem(entry)
+        }
+        modes.submenu=modeMenu;menu.addItem(modes)
+        let resetTimer=NSMenuItem(title:"Сбросить таймер",action:#selector(resetSession(_:)),keyEquivalent:"")
+        resetTimer.target=self;menu.addItem(resetTimer)
         let sleep=NSMenuItem(title:"Сон питомца",action:#selector(toggleSleep(_:)),keyEquivalent:"")
         sleep.target=self;menu.addItem(sleep);manualSleepItem=sleep
         let training=NSMenuItem(title:"Разминка 15 с",action:#selector(toggleTraining(_:)),keyEquivalent:"")
@@ -1083,7 +1131,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     }
     func menuWillOpen(_ menu:NSMenu){
         statusGlance?.title=state.battery.explanation+" · "+state.network.label
-        statusTimerItem?.title=state.running ? "Остановить таймер":"Таймер 5 мин"
+        statusTimerItem?.title=state.running ? "Пауза · "+state.countdown:(state.pausedSeconds != nil ? "Продолжить · "+state.countdown:"Старт · "+state.preset.title)
+        for group in menu.items where group.title=="Режим таймера" {
+            for entry in group.submenu?.items ?? [] {
+                entry.isEnabled = !state.sessionActive
+                entry.state=entry.tag==state.preset.rawValue ? .on:.off
+            }
+        }
         manualSleepItem?.state=state.manualSleep ? .on:.off
         trainingItem?.title=state.trainingActive ? "Остановить разминку":"Разминка 15 с"
         workingItem?.state=state.manualWorking ? .on:.off
@@ -1100,6 +1154,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
         state.open(target)
     }
     @objc func toggleTimer(_ sender:Any?){state.toggleTimer()}
+    @objc func setSessionPreset(_ sender:NSMenuItem){if let preset=SessionPreset(rawValue:sender.tag){state.selectPreset(preset)}}
+    @objc func resetSession(_ sender:Any?){state.resetTimer()}
     @objc func toggleSleep(_ sender:Any?){state.manualSleep.toggle()}
     @objc func toggleTraining(_ sender:Any?){state.toggleTraining()}
     @objc func toggleWorking(_ sender:Any?){state.toggleWorking()}
@@ -1168,7 +1224,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate,NSMenuDe
     private func updateMotion(){
         guard presentedPet() else{stopMotion();return}
         let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive)
+        let pose=PetPosePolicy.pose(drag:dragDirection,lowBattery:state.lowBattery,reaction:reactionPose(motion.reaction),sleep:state.resting,musicPlaying:state.showMusic && state.music.playing,training:state.trainingActive,working:state.workingActive,breakActive:state.breakActive)
         if motion.pose != pose {motion.pose=pose}
         if UserDefaults.standard.string(forKey:"desktopMascotCurrentPose") != pose {
             UserDefaults.standard.set(pose,forKey:"desktopMascotCurrentPose")
@@ -1369,21 +1425,61 @@ func selfTest()->Bool {
     state.toggleTimer()
     guard state.running && state.remaining>=299,state.eventReaction == .timer else{return false}
     state.toggleTimer()
-    guard !state.running && state.remaining==300 else{return false}
+    guard !state.running,state.pausedSeconds != nil,state.remaining>=299 else{return false}
+    state.selectPreset(.deepWork);guard state.preset == .shortBreak else{return false}
+    state.toggleTimer();guard state.running,state.breakActive,!state.workingActive else{return false}
+    state.advanceSession(to:state.now.addingTimeInterval(301))
+    guard state.sessionFinished,state.remaining==0,state.eventReaction == .timerDone else{return false}
+    state.resetTimer();state.selectPreset(.focus);state.toggleTimer()
+    guard state.running,state.workingActive,!state.breakActive,state.remaining>=1499 else{return false}
+    state.resetTimer();state.selectPreset(.deepWork)
+    guard state.remaining==3000 else{return false}
+    state.selectPreset(.shortBreak)
+    guard PetPosePolicy.pose(drag:nil,lowBattery:false,reaction:nil,sleep:false,breakActive:true)=="rest" else{return false}
     let suite="local.happymac.companion.test.\(UUID().uuidString)"
     guard let prefs=UserDefaults(suiteName:suite) else{return false}
     defer {prefs.removePersistentDomain(forName:suite)}
     let first=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    first.floating=true;first.desktopMascot=false
+    first.floating=true;first.desktopMascot=false;first.selectPreset(.focus)
     let again=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
-    guard again.floating && !again.desktopMascot else{return false}
+    guard again.floating && !again.desktopMascot && again.preset == .focus else{return false}
     again.desktopMascot=true
     let last=CompanionState(startClock:false,preferences:prefs,testWorkspace:path,loadArt:false)
     guard last.desktopMascot else{return false}
     prefs.set(0.25,forKey:"desktopMascotX");prefs.set(0.75,forKey:"desktopMascotY")
     guard MascotPosition(x:prefs.double(forKey:"desktopMascotX"),y:prefs.double(forKey:"desktopMascotY"))==MascotPosition(x:0.25,y:0.75) else{return false}
-    print("PASS: local clock, 5-minute countdown start/stop, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
+    print("PASS: local clock, 5/25/50-minute countdown selection, pause/resume/reset and single completion after wake, transparent desktop mascot placement/default/persistence, drag threshold/clamp/normalized position persistence, visible-only sprite state priority and timing, Focus/trash default opt-in off and synthetic trash transition, local timer reaction, optional floating control-window preference persistence, safe WB route, disabled missing app links; synthetic Music progress and whitelisted command; no app/network launch or volume changes during test.")
     return true
+}
+if CommandLine.arguments.contains("--preview-test") {
+    // Render the actual dashboard view using synthetic state and no preferences,
+    // app delegate, visible windows, timers, permission requests or external actions.
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    let preview=CompanionState(startClock:false,preferences:nil,loadArt:false)
+    let host=NSHostingController(rootView:CompanionView(state:preview))
+    host.sizingOptions=[]
+    let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:326,height:535),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    panel.isReleasedWhenClosed=false
+    panel.appearance=NSAppearance(named:.darkAqua)
+    panel.contentViewController=host
+    panel.setContentSize(NSSize(width:326,height:535))
+    func layout()->Bool {
+        host.view.layoutSubtreeIfNeeded()
+        guard host.view.bounds.width>300,host.view.bounds.height>500 else{return false}
+        guard let rep=host.view.bitmapImageRepForCachingDisplay(in:host.view.bounds) else{return false}
+        host.view.cacheDisplay(in:host.view.bounds,to:rep)
+        return rep.pixelsWide>300 && rep.pixelsHigh>500 && !panel.isVisible
+    }
+    guard layout() else{exit(1)}
+    preview.selectPreset(.focus);preview.toggleTimer()
+    guard preview.workingActive,layout() else{exit(1)}
+    preview.toggleTimer();guard preview.pausedSeconds != nil,layout() else{exit(1)}
+    preview.resetTimer();preview.selectPreset(.shortBreak);preview.toggleTimer()
+    guard preview.breakActive,layout() else{exit(1)}
+    panel.close()
+    print("PASS: actual SwiftUI dashboard hosted and rendered in hidden 326×535 NSWindow; idle/focus/pause/break; no visible window, stored preferences or external action.")
+    exit(0)
 }
 if CommandLine.arguments.contains("--self-test") {exit(selfTest() ? 0:1)}
 let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.run()
